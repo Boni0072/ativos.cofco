@@ -24,3 +24,5 @@ Sistema para gestão financeira e física de obras, com foco em controle de Cape
 2. Copie o arquivo `.env.example` para um novo arquivo chamado `.env` na raiz do projeto.
 3. Abra o arquivo `.env` e preencha a variável `FIREBASE_SERVICE_ACCOUNT_KEY` com a sua chave de serviço do Firebase. As instruções detalhadas estão no próprio arquivo.
 4. Inicie o servidor de desenvolvimento: `npm run dev`
+
+5. Configure a variável `VITE_FRONTEND_FORGE_API_KEY` no arquivo `.env` para ativar o Google Maps.
