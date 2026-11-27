@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
 import { db } from "@/lib/firebase";
-import { collection, addDoc, updateDoc, doc, onSnapshot, writeBatch } from "firebase/firestore";
+import { collection, addDoc, updateDoc, doc, onSnapshot, writeBatch, query, limit, getDocs } from "firebase/firestore";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -32,6 +32,21 @@ interface InventoryResult {
   newCostCenter: string;
   verified: boolean;
   observations?: string;
+  location?: InventoryLocation;
+}
+
+interface InventoryLocation {
+  latitude: number;
+  longitude: number;
+  accuracy: number;
+  capturedAt: string;
+}
+
+interface InventoryExecutionData {
+  verified: boolean;
+  costCenter: string;
+  observations: string;
+  location?: InventoryLocation;
 }
 
 interface InventorySchedule {
@@ -71,6 +86,27 @@ const getBase64ImageFromURL = (url: string): Promise<string> => {
     img.src = url;
   });
 };
+
+const getInventoryLocation = (): Promise<InventoryLocation> => new Promise((resolve, reject) => {
+  if (!navigator.geolocation) {
+    reject(new Error("Geolocalização não suportada neste navegador."));
+    return;
+  }
+
+  navigator.geolocation.getCurrentPosition(
+    ({ coords }) => resolve({
+      latitude: coords.latitude,
+      longitude: coords.longitude,
+      accuracy: coords.accuracy,
+      capturedAt: new Date().toISOString(),
+    }),
+    reject,
+    { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+  );
+});
+
+const getInventoryMapUrl = (location: InventoryLocation) =>
+  `https://www.google.com/maps?q=${location.latitude},${location.longitude}`;
 
 function NewAssetFromInventoryDialog({
   open,
@@ -249,7 +285,8 @@ export default function AssetInventoryPage() {
   const [isScheduleOpen, setIsScheduleOpen] = useState(false);
   const [performingSchedule, setPerformingSchedule] = useState<InventorySchedule | null>(null);
   const [reviewingSchedule, setReviewingSchedule] = useState<InventorySchedule | null>(null);
-  const [executionData, setExecutionData] = useState<Record<string, { verified: boolean; costCenter: string; observations: string }>>({});
+  const [executionData, setExecutionData] = useState<Record<string, InventoryExecutionData>>({});
+  const [pendingLocationCaptures, setPendingLocationCaptures] = useState(0);
   const [isNewAssetDialogOpen, setIsNewAssetDialogOpen] = useState(false);
   const [newAssetInitialCode, setNewAssetInitialCode] = useState("");
   const [isInvoiceScanning, setIsInvoiceScanning] = useState(false);
@@ -272,93 +309,28 @@ export default function AssetInventoryPage() {
   };
 
   const [schedules, setSchedules] = useState<InventorySchedule[]>([]);
-  const [dbSchedules, setDbSchedules] = useState<InventorySchedule[]>([]); // Estado separado para dados reais
   const [projects, setProjects] = useState<any[]>([]);
   const [assets, setAssets] = useState<any[]>([]);
   const [users, setUsers] = useState<any[]>([]);
   const [costCenters, setCostCenters] = useState<any[]>([]);
   const [assetClasses, setAssetClasses] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  
-  // Estado para forçar atualização quando os mocks mudam (Sincronia Global)
-  const [mockUpdateTrigger, setMockUpdateTrigger] = useState(0);
 
   useEffect(() => {
-    // 1. Escuta apenas o Banco de Dados Real
-    const unsubscribe = onSnapshot(collection(db, "inventory_schedules"), (snapshot) => {
+    const q = query(collection(db, "inventory_schedules"), limit(50));
+    const unsubscribe = onSnapshot(q, (snapshot) => {
       const data = snapshot.docs.map(doc => ({
         id: doc.id,
         ...doc.data()
       })) as InventorySchedule[];
-      setDbSchedules(data);
+      setSchedules(data);
     });
     return () => unsubscribe();
   }, []);
 
   useEffect(() => {
-    // 2. Escuta eventos de atualização dos Mocks (disparados por aprovações/rejeições)
-    const handler = () => setMockUpdateTrigger(prev => prev + 1);
-    window.addEventListener("local-mock-update", handler);
-    return () => window.removeEventListener("local-mock-update", handler);
-  }, []);
-
-  useEffect(() => {
-      // 3. Combina DB + Mocks e recalcula sempre que algo mudar
-      // Garante que o usuário veja notificações mesmo sem dados no banco (Modo Demo/Frontend-Only)
-      const currentUserId = (user as any)?.id || (user as any)?.openId || (user as any)?.uid || (user as any)?.sub;
-      
-      // LÊ O ESTADO DOS MOCKS DO LOCALSTORAGE PARA PERSISTIR MUDANÇAS
-      const processedMocks = JSON.parse(localStorage.getItem("mock_processed_schedules") || "[]");
-      const statusOverrides = JSON.parse(localStorage.getItem("mock_status_overrides") || "{}");
-
-      const mockSchedulesRaw = currentUserId ? [
-        {
-          id: "mock-schedule-pending",
-          requesterId: currentUserId,
-          assetIds: ["mock-asset-1", "mock-asset-2"],
-          userIds: [currentUserId],
-          date: new Date().toISOString(),
-          notes: "Inventário Mensal (Simulação)",
-          status: 'pending',
-          createdAt: new Date().toISOString()
-        },
-        {
-          id: "mock-schedule-approval",
-          requesterId: currentUserId,
-          assetIds: ["mock-asset-3"],
-          userIds: ["user-other"],
-          date: new Date().toISOString(),
-          notes: "Aguardando Aprovação do Gestor (Simulação)",
-          status: 'waiting_approval',
-          results: [{ assetId: "mock-asset-3", verified: true, newCostCenter: "CC-TEST" }],
-          createdAt: new Date(Date.now() - 86400000).toISOString(), // Criado ontem (exemplo)
-          completedAt: new Date().toISOString() // Finalizado hoje
-        }
-      ] : [];
-
-      // APLICA OVERRIDES DE STATUS E FILTRA MOCKS PROCESSADOS/REMOVIDOS
-      const mockSchedules = mockSchedulesRaw.map(s => {
-          if (statusOverrides[s.id]) {
-              const newStatus = statusOverrides[s.id];
-              // Se foi concluído via override, adiciona dados de aprovação para exibir no histórico corretamente
-              if (newStatus === 'completed') {
-                  return { 
-                      ...s, 
-                      status: newStatus,
-                      approvedAt: s.approvedAt || new Date().toISOString(),
-                      approvedBy: s.approvedBy || "Aprovador (Simulação)"
-                  };
-              }
-              return { ...s, status: newStatus };
-          }
-          return s;
-      }).filter((s: any) => !processedMocks.includes(s.id));
-
-      setSchedules([...dbSchedules, ...((mockSchedules as unknown) as InventorySchedule[])]);
-  }, [dbSchedules, user, mockUpdateTrigger]); // Recalcula quando DB, Usuário ou Trigger mudar
-
-  useEffect(() => {
-    const unsubscribe = onSnapshot(collection(db, "projects"), (snapshot) => {
+    const q = query(collection(db, "projects"), limit(50));
+    const unsubscribe = onSnapshot(q, (snapshot) => {
       const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
       setProjects(data);
     });
@@ -366,26 +338,19 @@ export default function AssetInventoryPage() {
   }, []);
 
   useEffect(() => {
-    const unsubscribe = onSnapshot(collection(db, "assets"), (snapshot) => {
+    const q = query(collection(db, "assets"), limit(100));
+    const unsubscribe = onSnapshot(q, (snapshot) => {
       const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
       
-      // Injeta ativos simulados para que o modal de inventário não mostre linhas vazias
-      const mockAssets = [
-        { id: "mock-asset-1", name: "Notebook Dell Latitude", assetNumber: "ATV-MOCK-01", tagNumber: "NTB-001", costCenter: { code: "CC-001", name: "TI" }, description: "Notebook para desenvolvimento", value: 5000, status: "em_uso" },
-        { id: "mock-asset-2", name: "Cadeira Ergonomica", assetNumber: "ATV-MOCK-02", tagNumber: "CAD-002", costCenter: { code: "CC-001", name: "TI" }, description: "Cadeira Herman Miller", value: 1200, status: "em_uso" },
-        { id: "mock-asset-3", name: "Projetor Epson", assetNumber: "ATV-MOCK-03", tagNumber: "PRJ-003", costCenter: { code: "CC-002", name: "RH" }, description: "Projetor para sala de reuniões", value: 3000, status: "em_uso" }
-      ];
-      
-      // Combina e remove duplicatas (se houver)
-      const combined = [...data, ...mockAssets];
-      setAssets(combined);
+      setAssets(data);
       setIsLoading(false);
     });
     return () => unsubscribe();
   }, []);
 
   useEffect(() => {
-    const unsubscribe = onSnapshot(collection(db, "users"), (snapshot) => {
+    const q = query(collection(db, "users"), limit(50));
+    const unsubscribe = onSnapshot(q, (snapshot) => {
       const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
       setUsers(data);
     });
@@ -393,7 +358,8 @@ export default function AssetInventoryPage() {
   }, []);
 
   useEffect(() => {
-    const unsubscribe = onSnapshot(collection(db, "cost_centers"), (snapshot) => {
+    const q = query(collection(db, "cost_centers"), limit(50));
+    const unsubscribe = onSnapshot(q, (snapshot) => {
       const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
       setCostCenters(data);
     });
@@ -401,7 +367,8 @@ export default function AssetInventoryPage() {
   }, []);
 
   useEffect(() => {
-    const unsubscribe = onSnapshot(collection(db, "asset_classes"), (snapshot) => {
+    const q = query(collection(db, "asset_classes"), limit(50));
+    const unsubscribe = onSnapshot(q, (snapshot) => {
       const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
       setAssetClasses(data);
     });
@@ -419,6 +386,8 @@ export default function AssetInventoryPage() {
   const [scanInput, setScanInput] = useState("");
   const [isScanning, setIsScanning] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const executionScheduleIdRef = useRef<string | null>(null);
+  const processScannedCodeRef = useRef<(code: string) => void>(() => {});
   
   // Pagination State
   const [currentPage, setCurrentPage] = useState(1);
@@ -524,6 +493,28 @@ export default function AssetInventoryPage() {
     }
   }, [isScheduleOpen, currentUserId, selectedAssetIds, selectedCostCentersForSchedule, assets, costCenters, users]);
 
+  const captureLocationForAsset = (assetId: string) => {
+    setPendingLocationCaptures(count => count + 1);
+    void getInventoryLocation()
+      .then(async location => {
+        setExecutionData(prev => {
+          const current = prev[assetId];
+          return current ? { ...prev, [assetId]: { ...current, location } } : prev;
+        });
+        try {
+          await updateDoc(doc(db, "assets", assetId), { gpsLocation: location });
+        } catch (error) {
+          console.error("GPS capturado, mas não foi possível salvar no ativo:", error);
+          toast.error("GPS capturado, mas não foi possível salvar no cadastro do ativo.");
+        }
+      })
+      .catch(error => {
+        console.warn("Não foi possível capturar a localização do inventário:", error);
+        toast.warning("Ativo conferido, mas não foi possível capturar a localização. Verifique a permissão de GPS.");
+      })
+      .finally(() => setPendingLocationCaptures(count => Math.max(0, count - 1)));
+  };
+
   const handleNewAssetCreated = (newAsset: any) => {
     // Add it to the current inventory execution
     const currentCC = typeof newAsset.costCenter === 'object' && newAsset.costCenter ? (newAsset.costCenter as any).code : newAsset.costCenter;
@@ -534,6 +525,7 @@ export default function AssetInventoryPage() {
 
     // Also add to the schedule's assetIds locally so it appears in the list
     setPerformingSchedule(prev => prev ? ({ ...prev, assetIds: [...prev.assetIds, newAsset.id] }) : null);
+    captureLocationForAsset(newAsset.id);
 
     toast.success(`Novo ativo "${newAsset.name}" criado e adicionado à contagem.`);
     setIsNewAssetDialogOpen(false);
@@ -609,35 +601,6 @@ export default function AssetInventoryPage() {
 
   const handleApproveInventory = async (schedule: InventorySchedule) => {
     try {
-      // Simulação para itens Mock (Frontend-Only)
-      if (schedule.id.startsWith("mock-")) {
-        // Salva a mudança de status para 'completed' no localStorage
-        const overrides = JSON.parse(localStorage.getItem("mock_status_overrides") || "{}");
-        overrides[schedule.id] = 'completed';
-        localStorage.setItem("mock_status_overrides", JSON.stringify(overrides));
-        // Adiciona o ID do mock à lista de processados para que ele não seja mais renderizado
-        const processedMocks = JSON.parse(localStorage.getItem("mock_processed_schedules") || "[]");
-        processedMocks.push(schedule.id);
-        localStorage.setItem("mock_processed_schedules", JSON.stringify(processedMocks));
-
-        // Atualiza estado local imediatamente para refletir a conclusão e mover para o histórico
-        setSchedules(prev => prev.map(s => 
-          s.id === schedule.id ? { 
-              ...s, 
-              status: 'completed' as const,
-              approvedAt: new Date().toISOString(),
-              approvedBy: user?.name || "Usuário" 
-          } : s
-        ));
-
-        // Avisa o restante do sistema (Sino/Notificações) para atualizar
-        setTimeout(() => window.dispatchEvent(new Event("local-mock-update")), 50);
-
-        toast.success("Inventário aprovado e processado com sucesso! (Simulação)");
-        setReviewingSchedule(null);
-        return;
-      }
-
       const batch = writeBatch(db);
       
       // Atualiza os ativos com as novas informações (se houver mudança de centro de custo)
@@ -696,22 +659,6 @@ export default function AssetInventoryPage() {
 
   const handleRejectInventory = async (schedule: InventorySchedule) => {
     try {
-      // Simulação para itens Mock (Frontend-Only)
-      if (schedule.id.startsWith("mock-")) {
-        // Reverter status para pending no localStorage
-        const overrides = JSON.parse(localStorage.getItem("mock_status_overrides") || "{}");
-        overrides[schedule.id] = 'pending';
-        localStorage.setItem("mock_status_overrides", JSON.stringify(overrides));
-        setSchedules(prev => prev.map(s => s.id === schedule.id ? { ...s, status: 'pending' } : s));
-        
-        // Avisa o sistema
-        setTimeout(() => window.dispatchEvent(new Event("local-mock-update")), 50);
-
-        toast.success("Inventário rejeitado e retornado para pendente. (Simulação)");
-        setReviewingSchedule(null);
-        return;
-      }
-
       const scheduleRef = doc(db, "inventory_schedules", schedule.id);
       await updateDoc(scheduleRef, { status: 'pending' });
       toast.success("Inventário rejeitado e retornado para pendente.");
@@ -725,21 +672,6 @@ export default function AssetInventoryPage() {
     if (!confirm("Tem certeza que deseja remover este ativo do agendamento pendente? Isso o liberará para novas contagens.")) return;
     
     try {
-      // Simulação para itens Mock
-      if (scheduleId.startsWith("mock-")) {
-         setSchedules(prev => prev.map(s => {
-             if (s.id === scheduleId) {
-                 return { ...s, assetIds: s.assetIds.filter(id => id !== assetId) };
-             }
-             return s;
-         }).filter(s => s.assetIds.length > 0)); // Remove agendamento se ficar vazio
-         
-         // Avisa o sistema
-         setTimeout(() => window.dispatchEvent(new Event("local-mock-update")), 50);
-         toast.success("Ativo removido do agendamento (Simulação).");
-         return;
-      }
-
       const schedule = schedules.find(s => s.id === scheduleId);
       if (!schedule) return;
       
@@ -761,27 +693,41 @@ export default function AssetInventoryPage() {
 
   // Inicializa os dados de execução quando o diálogo abre
   useEffect(() => {
-    if (performingSchedule && assets) {
-      const initialData: Record<string, { verified: boolean; costCenter: string; observations: string }> = {};
+    if (!performingSchedule || !assets) {
+      if (!performingSchedule) executionScheduleIdRef.current = null;
+      return;
+    }
+
+    const isNewSchedule = executionScheduleIdRef.current !== performingSchedule.id;
+    executionScheduleIdRef.current = performingSchedule.id;
+    setExecutionData(prev => {
+      const initialData: Record<string, InventoryExecutionData> = isNewSchedule ? {} : { ...prev };
       performingSchedule.assetIds.forEach(id => {
         const asset = assets.find(a => a.id === id);
         const currentCC = typeof asset?.costCenter === 'object' && asset.costCenter ? (asset.costCenter as any).code : asset?.costCenter;
+        if (initialData[id]) {
+          if (!initialData[id].costCenter && currentCC) {
+            initialData[id] = { ...initialData[id], costCenter: currentCC };
+          }
+          return;
+        }
         initialData[id] = {
           verified: false, // Inicia como não verificado para forçar a contagem
           costCenter: currentCC || "",
           observations: ""
         };
       });
-      setExecutionData(initialData);
+      return initialData;
+    });
+    if (isNewSchedule) {
       setScanInput("");
     }
   }, [performingSchedule, assets]);
 
-  const handleScan = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!performingSchedule || !scanInput) return;
+  const processScannedCode = (code: string) => {
+    if (!performingSchedule || !code) return;
 
-    const term = scanInput.trim().toLowerCase();
+    const term = code.trim().toLowerCase();
 
     // 1. Check if asset is in the current schedule
     const scheduledAssetId = performingSchedule.assetIds.find(id => {
@@ -793,16 +739,20 @@ export default function AssetInventoryPage() {
     });
     if (scheduledAssetId) {
       if (executionData[scheduledAssetId]?.verified) {
-         toast.info(`Ativo já conferido: ${scanInput}`);
+         toast.info(`Ativo já conferido: ${code}`);
       } else {
          setExecutionData(prev => ({
             ...prev,
             [scheduledAssetId]: { ...prev[scheduledAssetId], verified: true }
          }));
-         toast.success(`Ativo conferido: ${scanInput}`);
+         captureLocationForAsset(scheduledAssetId);
+         toast.success(`Ativo conferido: ${code}`);
          // Feedback sonoro simples
          const audio = new Audio("https://assets.mixkit.co/active_storage/sfx/2869/2869-preview.mp3");
-         audio.play().catch(() => {});
+         const playPromise = audio.play();
+         if (playPromise !== undefined) {
+           playPromise.catch(() => {});
+         }
       }
       setScanInput("");
       return;
@@ -817,7 +767,7 @@ export default function AssetInventoryPage() {
     if (existingAsset) {
         // Asset exists but wasn't part of the schedule. Add it to the current execution.
         if (executionData[existingAsset.id]) {
-            toast.info(`Ativo já adicionado a esta contagem: ${scanInput}`);
+            toast.info(`Ativo já adicionado a esta contagem: ${code}`);
         } else {
             const currentCC = typeof existingAsset.costCenter === 'object' && existingAsset.costCenter ? (existingAsset.costCenter as any).code : existingAsset.costCenter;
             setExecutionData(prev => ({
@@ -826,22 +776,31 @@ export default function AssetInventoryPage() {
             }));
             // Also add to the schedule's assetIds locally so it appears in the list
             setPerformingSchedule(prev => prev ? ({ ...prev, assetIds: [...prev.assetIds, existingAsset.id] }) : null);
-            toast.success(`Ativo existente adicionado à contagem: ${scanInput}`);
+            captureLocationForAsset(existingAsset.id);
+            toast.success(`Ativo existente adicionado à contagem: ${code}`);
         }
         setScanInput("");
         return;
     }
 
     // 3. Asset does not exist anywhere. Open the creation dialog.
-    setNewAssetInitialCode(scanInput);
+    setNewAssetInitialCode(code);
     setIsNewAssetDialogOpen(true);
     // Clear input after attempting to create
     setScanInput("");
   };
 
+  processScannedCodeRef.current = processScannedCode;
+
+  const handleScan = (e: React.FormEvent) => {
+    e.preventDefault();
+    processScannedCode(scanInput);
+  };
+
   useEffect(() => {
     let stream: MediaStream | null = null;
     let interval: NodeJS.Timeout;
+    let barcodeHandled = false;
 
     const isAnyScanning = isScanning || isInvoiceScanning;
 
@@ -861,10 +820,11 @@ export default function AssetInventoryPage() {
                     if (videoRef.current && videoRef.current.readyState === 4) {
                         try {
                             const barcodes = await detector.detect(videoRef.current);
-                            if (barcodes.length > 0) {
+                            if (barcodes.length > 0 && !barcodeHandled) {
+                                barcodeHandled = true;
                                 const rawValue = barcodes[0].rawValue;
                                 if (isScanning) {
-                                    setScanInput(rawValue);
+                                    processScannedCodeRef.current(rawValue);
                                     setIsScanning(false);
                                     toast.success("Código do ativo lido!");
                                 } else if (isInvoiceScanning) {
@@ -906,49 +866,23 @@ export default function AssetInventoryPage() {
   };
 
   const handleCompleteInventory = async (scheduleId: string) => {
+    if (pendingLocationCaptures > 0) {
+      toast.info("Aguarde a captura da localização antes de finalizar a conferência.");
+      return;
+    }
+
     // Transforma os dados de execução em resultados para salvar
     const results: InventoryResult[] = Object.entries(executionData).map(([assetId, data]) => ({
       assetId,
       newCostCenter: data.costCenter,
       verified: data.verified,
-      observations: data.observations
+      observations: data.observations,
+      ...(data.location ? { location: data.location } : {})
     }));
 
-    // Simulação para itens Mock (Frontend-Only)
-    if (scheduleId.startsWith("mock-")) {
-      // Salva a mudança de status para 'waiting_approval' no localStorage
-      const overrides = JSON.parse(localStorage.getItem("mock_status_overrides") || "{}");
-      overrides[scheduleId] = 'waiting_approval';
-      localStorage.setItem("mock_status_overrides", JSON.stringify(overrides));
-      setSchedules(prev => prev.map(s => s.id === scheduleId ? { ...s, status: 'waiting_approval', completedAt: new Date().toISOString() } : s));
-
-      // Avisa o sistema
-      setTimeout(() => window.dispatchEvent(new Event("local-mock-update")), 50);
-
-      setPerformingSchedule(null);
-      toast.success("Contagem enviada para aprovação do solicitante! (Simulação)");
-      
-      // Redirecionar para dashboard (simulando navegação normal)
-      const navItems = [
-          { id: 'dashboard', path: '/dashboard' },
-          { id: 'projects', path: '/projects' },
-          { id: 'budgets', path: '/budgets' },
-          { id: 'assets', path: '/assets' },
-      ];
-      const role = (user as any)?.role;
-      const allowedPages = (user as any)?.allowedPages || [];
-      const firstAllowed = navItems.find(item => {
-          if (role === 'admin') return true;
-          return allowedPages.includes(item.id) || item.id === 'dashboard';
-      });
-      
-      if (firstAllowed) setLocation(firstAllowed.path);
-      else setLocation('/dashboard');
-      return;
-    }
-
     const scheduleRef = doc(db, "inventory_schedules", scheduleId);
-    await updateDoc(scheduleRef, { status: 'waiting_approval', results, completedAt: new Date().toISOString() });
+    const assetIds = performingSchedule?.id === scheduleId ? performingSchedule.assetIds : Object.keys(executionData);
+    await updateDoc(scheduleRef, { status: 'waiting_approval', assetIds, results, completedAt: new Date().toISOString() });
 
     setPerformingSchedule(null);
     toast.success("Contagem enviada para aprovação do solicitante!");
@@ -1038,7 +972,7 @@ export default function AssetInventoryPage() {
     await addDoc(collection(db, "inventory_schedules"), newScheduleData);
 
     toast.success("Inventário agendado com sucesso!", {
-      description: `${selectedAssetIds.length} ativos atribuídos a ${selectedUserIds.length} responsáveis para ${new Date(scheduleDate).toLocaleDateString()}.`
+      description: `${selectedAssetIds.length} ativos atribuídos a ${selectedUserIds.length} responsáveis para ${new Date(scheduleDate).toLocaleDateString('pt-BR')}.`
     });
 
     // Reset
@@ -1057,7 +991,7 @@ export default function AssetInventoryPage() {
       const doc = new jsPDF();
       let logoData: string | null = null;
       try {
-        logoData = await getBase64ImageFromURL("/oba.svg");
+        logoData = await getBase64ImageFromURL("/cofco.png");
       } catch (error) {
         console.warn("Logo não carregado:", error);
       }
@@ -1069,16 +1003,16 @@ export default function AssetInventoryPage() {
         // Watermark
         if (logoData) {
           doc.saveGraphicsState();
-          doc.setGState(new (doc as any).GState({ opacity: 0.1 }));
-          const wmWidth = 80;
-          const wmHeight = 40;
+          doc.setGState(new (doc as any).GState({ opacity: 0.4 }));
+          const wmWidth = 120;
+          const wmHeight = 60;
           const wmX = (pageWidth - wmWidth) / 2;
           const wmY = (pageHeight - wmHeight) / 2;
           doc.addImage(logoData, 'PNG', wmX, wmY, wmWidth, wmHeight);
           doc.restoreGraphicsState();
 
           // Header
-          doc.addImage(logoData, 'PNG', 14, 10, 25, 15);
+          doc.addImage(logoData, 'PNG', 14, 10, 40, 24);
         }
 
         doc.setFontSize(16);
@@ -1130,7 +1064,7 @@ export default function AssetInventoryPage() {
       const doc = new jsPDF();
       let logoData: string | null = null;
       try {
-        logoData = await getBase64ImageFromURL("/oba.svg");
+        logoData = await getBase64ImageFromURL("/cofco.png");
       } catch (error) {
         console.warn("Logo não carregado:", error);
       }
@@ -1142,16 +1076,16 @@ export default function AssetInventoryPage() {
         // Watermark
         if (logoData) {
           doc.saveGraphicsState();
-          doc.setGState(new (doc as any).GState({ opacity: 0.1 }));
-          const wmWidth = 80;
-          const wmHeight = 40;
+          doc.setGState(new (doc as any).GState({ opacity: 0.4 }));
+          const wmWidth = 120;
+          const wmHeight = 60;
           const wmX = (pageWidth - wmWidth) / 2;
           const wmY = (pageHeight - wmHeight) / 2;
           doc.addImage(logoData, 'PNG', wmX, wmY, wmWidth, wmHeight);
           doc.restoreGraphicsState();
 
           // Header
-          doc.addImage(logoData, 'PNG', 14, 10, 25, 15);
+          doc.addImage(logoData, 'PNG', 14, 10, 40, 24);
         }
 
         doc.setFontSize(16);
@@ -1594,6 +1528,7 @@ export default function AssetInventoryPage() {
                     {paginatedAssets?.map((asset) => {
                       const activeSchedule = getActiveSchedule(asset.id);
                       const lastInventory = getLastInventory(asset.id);
+                      const lastInventoryResult = lastInventory?.results?.find(result => result.assetId === asset.id);
                       const isAssignedToMe = activeSchedule && activeSchedule.status === 'pending' && currentUserId && activeSchedule.userIds.some(uid => String(uid) === String(currentUserId));
                       const isAlreadyInventoried = !!lastInventory; // Verifica se já está concluído
                       const isWaitingMyApproval = activeSchedule && activeSchedule.status === 'waiting_approval' && (
@@ -1771,8 +1706,20 @@ export default function AssetInventoryPage() {
                             ) : <span className="text-sm text-muted-foreground">-</span>
                           )}
                         </TableCell>
-                        <TableCell className="text-sm text-muted-foreground max-w-[150px] truncate" title={lastInventory?.results?.find(r => r.assetId === asset.id)?.observations || ""}>
-                          {lastInventory?.results?.find(r => r.assetId === asset.id)?.observations || "-"}
+                        <TableCell className="text-sm text-muted-foreground max-w-[150px]" title={lastInventoryResult?.observations || ""}>
+                          <div className="flex flex-col gap-1">
+                            <span className="truncate">{lastInventoryResult?.observations || "-"}</span>
+                            {lastInventoryResult?.location && (
+                              <a
+                                href={getInventoryMapUrl(lastInventoryResult.location)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-xs text-blue-600 hover:underline"
+                              >
+                                GPS: {lastInventoryResult.location.latitude.toFixed(6)}, {lastInventoryResult.location.longitude.toFixed(6)}
+                              </a>
+                            )}
+                          </div>
                         </TableCell>
                       </TableRow>
                     )})}
@@ -2070,6 +2017,11 @@ export default function AssetInventoryPage() {
                         <span className="font-bold text-lg">{Object.values(executionData).filter(d => !d.verified).length}</span>
                     </div>
                 </div>
+                {pendingLocationCaptures > 0 && (
+                  <p className="text-sm text-blue-700" role="status">
+                    Capturando localização GPS ({pendingLocationCaptures})...
+                  </p>
+                )}
              </div>
 
              <div className="flex-1 overflow-auto bg-white md:border md:rounded-md md:mt-4">
@@ -2085,6 +2037,7 @@ export default function AssetInventoryPage() {
                <TableBody>
                  {performingSchedule && assets?.filter(a => performingSchedule.assetIds.includes(a.id)).map(asset => {
                    const isVerified = executionData[asset.id]?.verified;
+                   const location = executionData[asset.id]?.location;
                    return (
                    <TableRow key={asset.id} className={isVerified ? "bg-green-50/50" : ""}>
                      <TableCell className="text-center p-2 align-middle">
@@ -2108,6 +2061,16 @@ export default function AssetInventoryPage() {
                             <span className="font-bold text-base">{asset.tagNumber}</span>
                             <span className="text-sm text-muted-foreground line-clamp-2 leading-tight">{asset.name}</span>
                             <span className="text-xs font-mono text-slate-400 mt-0.5">{asset.assetNumber}</span>
+                            {location && (
+                              <a
+                                href={getInventoryMapUrl(location)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-xs text-blue-600 hover:underline"
+                              >
+                                GPS: {location.latitude.toFixed(6)}, {location.longitude.toFixed(6)}
+                              </a>
+                            )}
                         </div>
                      </TableCell>
                      <TableCell className="p-2 align-middle">
@@ -2160,7 +2123,11 @@ export default function AssetInventoryPage() {
           <DialogFooter className="p-4 border-t bg-white md:bg-transparent mt-auto">
             <div className="flex gap-3 w-full">
                 <Button variant="outline" className="flex-1 h-12 text-base" onClick={() => setPerformingSchedule(null)}>Voltar</Button>
-                <Button className="flex-1 bg-green-600 hover:bg-green-700 h-12 text-base" onClick={() => performingSchedule && handleCompleteInventory(performingSchedule.id)}>
+                <Button
+                  className="flex-1 bg-green-600 hover:bg-green-700 h-12 text-base"
+                  onClick={() => performingSchedule && handleCompleteInventory(performingSchedule.id)}
+                  disabled={pendingLocationCaptures > 0}
+                >
               <CheckCircle2 className="mr-2 h-4 w-4" />
               Finalizar
             </Button>
@@ -2244,6 +2211,17 @@ export default function AssetInventoryPage() {
                        <TableCell>
                           <div className="font-medium text-base">{asset?.name || "Ativo não encontrado"}</div>
                           <div className="text-sm text-muted-foreground">{asset?.assetNumber}</div>
+                          {result.location && (
+                            <a
+                              href={getInventoryMapUrl(result.location)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-xs text-blue-600 hover:underline"
+                            >
+                              GPS: {result.location.latitude.toFixed(6)}, {result.location.longitude.toFixed(6)}
+                              {" "} (±{Math.round(result.location.accuracy)} m)
+                            </a>
+                          )}
                        </TableCell>
                        <TableCell className="text-center">
                           {result.verified ? <CheckCircle2 className="w-5 h-5 text-green-600 mx-auto" /> : <XCircle className="w-5 h-5 text-red-600 mx-auto" />}

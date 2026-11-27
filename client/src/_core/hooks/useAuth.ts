@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { auth } from "@/lib/firebase";
 import { onAuthStateChanged, signOut, GoogleAuthProvider, signInWithPopup } from "firebase/auth";
 import { toast } from "sonner";
@@ -7,10 +7,13 @@ import { playSuccessSound, playErrorSound } from "@/lib/utils";
 export function useAuth() {
   const [user, setUser] = useState<any | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const mounted = useRef(true);
 
   useEffect(() => {
+    mounted.current = true;
     // Escuta alterações na autenticação do Firebase (Login/Logout)
     const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
+      if (!mounted.current) return;
       console.log("Auth State Changed:", firebaseUser ? "Logged In" : "Logged Out");
       if (firebaseUser) {
         // Usuário logado via Firebase
@@ -38,7 +41,10 @@ export function useAuth() {
       }
       setIsLoading(false);
     });
-    return () => unsubscribe();
+    return () => {
+      mounted.current = false;
+      unsubscribe();
+    };
   }, []);
 
   const logout = async () => {

@@ -1,11 +1,11 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { db } from "@/lib/firebase";
-import { collection, updateDoc, doc, onSnapshot, query, orderBy } from "firebase/firestore";
+import { collection, updateDoc, doc, onSnapshot, query, orderBy, limit } from "firebase/firestore";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Calendar as CalendarIcon, CheckCircle2, FileText, User, Download, ChevronDown, ChevronRight, History, TrendingDown } from "lucide-react";
+import { Calendar as CalendarIcon, CheckCircle2, FileText, User, Download, ChevronDown, ChevronRight, History } from "lucide-react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { toast } from "sonner";
 import { jsPDF } from "jspdf";
@@ -98,13 +98,10 @@ export default function ReportsPage() {
   const [schedules, setSchedules] = useState<InventorySchedule[]>([]);
   const [users, setUsers] = useState<any[]>([]);
   const [statusHistory, setStatusHistory] = useState<any[]>([]);
-  const [expenses, setExpenses] = useState<any[]>([]);
-  const [depreciationType, setDepreciationType] = useState<'fiscal' | 'corporate'>('fiscal');
   const [assets, setAssets] = useState<any[]>([]);
-  const [assetClasses, setAssetClasses] = useState<any[]>([]);
 
   useEffect(() => {
-    const unsubscribe = onSnapshot(collection(db, "inventory_schedules"), (snapshot) => {
+    const unsubscribe = onSnapshot(query(collection(db, "inventory_schedules"), limit(50)), (snapshot) => {
       const loadedSchedules = snapshot.docs.map(doc => ({
         id: doc.id,
         ...doc.data()
@@ -115,7 +112,7 @@ export default function ReportsPage() {
   }, []);
 
   useEffect(() => {
-    const unsubscribe = onSnapshot(collection(db, "users"), (snapshot) => {
+    const unsubscribe = onSnapshot(query(collection(db, "users"), limit(50)), (snapshot) => {
       const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
       setUsers(data);
     });
@@ -123,7 +120,7 @@ export default function ReportsPage() {
   }, []);
 
   useEffect(() => {
-    const q = query(collection(db, "asset_status_history"), orderBy("changedAt", "desc"));
+    const q = query(collection(db, "asset_status_history"), orderBy("changedAt", "desc"), limit(50));
     const unsubscribe = onSnapshot(q, (snapshot) => {
       setStatusHistory(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
     });
@@ -131,46 +128,11 @@ export default function ReportsPage() {
   }, []);
 
   useEffect(() => {
-    const unsubscribe = onSnapshot(collection(db, "expenses"), (snapshot) => {
-      setExpenses(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
-    });
-    return () => unsubscribe();
-  }, []);
-
-  useEffect(() => {
-    const unsubscribe = onSnapshot(collection(db, "assets"), (snapshot) => {
+    const unsubscribe = onSnapshot(query(collection(db, "assets"), limit(50)), (snapshot) => {
       setAssets(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
     });
     return () => unsubscribe();
   }, []);
-
-  useEffect(() => {
-    const unsubscribe = onSnapshot(collection(db, "asset_classes"), (snapshot) => {
-      setAssetClasses(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
-    });
-    return () => unsubscribe();
-  }, []);
-
-  const assetsByDate = useMemo(() => {
-    if (!assets) return {};
-    const groups: Record<string, any[]> = {};
-    assets.forEach((asset: any) => {
-      const date = asset.lastDepreciationDate || "Não Calculado";
-      if (!groups[date]) {
-        groups[date] = [];
-      }
-      groups[date].push(asset);
-    });
-    
-    return Object.keys(groups).sort((a, b) => {
-        if (a === "Não Calculado") return 1;
-        if (b === "Não Calculado") return -1;
-        return b.localeCompare(a);
-    }).reduce((acc, key) => {
-        acc[key] = groups[key];
-        return acc;
-    }, {} as Record<string, any[]>);
-  }, [assets]);
 
   // Garante a leitura do ID independente do formato do objeto user
   const currentUserId = (user as any)?.id || (user as any)?.openId || (user as any)?.uid || (user as any)?.sub;
@@ -251,15 +213,6 @@ export default function ReportsPage() {
     }
   }, [schedulesByDate]);
 
-  const [expandedDepreciationDates, setExpandedDepreciationDates] = useState<Record<string, boolean>>({});
-
-  const toggleDepreciationDate = (date: string) => {
-    setExpandedDepreciationDates(prev => ({
-      ...prev,
-      [date]: !prev[date]
-    }));
-  };
-
   const handleExportStatusHistory = () => {
     if (!statusHistory || statusHistory.length === 0) {
       toast.error("Não há dados de histórico para exportar.");
@@ -278,7 +231,7 @@ export default function ReportsPage() {
 
     const ws = XLSX.utils.json_to_sheet(dataToExport);
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "Historico_Status_Ativos");
+    XLSX.utils.book_append_sheet(wb, ws, "Histórico_Status_Ativos");
 
     // Auto-size columns
     const wscols = [
@@ -288,69 +241,6 @@ export default function ReportsPage() {
 
     XLSX.writeFile(wb, `historico_status_ativos_${new Date().toISOString().split('T')[0]}.xlsx`);
     toast.success("Histórico de status exportado para Excel com sucesso!");
-  };
-
-  const handleExportDepreciation = () => {
-    if (!assets || assets.length === 0) {
-      toast.error("Não há dados para exportar.");
-      return;
-    }
-
-    const dataToExport = assets.map((asset: any) => {
-        const assetExpenses = expenses.filter(e => String(e.assetId) === String(asset.id));
-        const totalCost = assetExpenses.reduce((acc: number, curr: any) => acc + Number(curr.amount), Number(asset.value || 0));
-
-        const normalize = (str: string) => str?.toLowerCase().trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "") || "";
-        const assetClassDef = assetClasses?.find((c: any) => normalize(c.name) === normalize(asset.assetClass));
-        const usefulLifeYears = depreciationType === 'corporate' 
-            ? (Number(asset.corporateUsefulLife) || Number(assetClassDef?.corporateUsefulLife) || 0)
-            : (Number(asset.usefulLife) || Number(assetClassDef?.usefulLife) || 0);
-
-        const residualValue = Number(asset.residualValue || 0);
-        const totalQuotas = usefulLifeYears * 12;
-        let monthlyQuota = 0;
-        let calculatedQuotas = 0;
-        let accumulated = 0;
-
-        if (usefulLifeYears > 0) {
-            monthlyQuota = Math.max(0, totalCost - residualValue) / (usefulLifeYears * 12);
-            if (asset.startDate && asset.lastDepreciationDate) {
-                const start = getLocalDateFromISO(asset.startDate);
-                start.setMonth(start.getMonth() + 1, 1); // Regra do mês seguinte (igual ao Dashboard)
-
-                const end = getLocalDateFromISO(asset.lastDepreciationDate);
-                const startMonthIndex = start.getFullYear() * 12 + start.getMonth();
-                const endMonthIndex = end.getFullYear() * 12 + end.getMonth();
-                const monthsDiff = endMonthIndex - startMonthIndex + 1;
-
-                calculatedQuotas = Math.max(0, Math.min(monthsDiff, totalQuotas));
-                accumulated = calculatedQuotas * monthlyQuota;
-            }
-        }
-
-        const netValue = totalCost - accumulated;
-
-        return {
-            "Ativo": asset.name,
-            "Plaqueta": asset.tagNumber || "-",
-            "Classe": asset.assetClass || "-",
-            "Status": asset.status ? asset.status.replace('_', ' ') : "-",
-            "Data Início": asset.startDate ? new Date(asset.startDate).toLocaleDateString('pt-BR') : "-",
-            "Qtd. Cotas": `${calculatedQuotas} / ${totalQuotas}`,
-            "Data Último Cálculo": asset.lastDepreciationDate ? new Date(asset.lastDepreciationDate).toLocaleDateString('pt-BR') : "Não Calculado",
-            "Custo Total": totalCost,
-            "Cota Mensal": monthlyQuota,
-            "Deprec. Acumulada": accumulated,
-            "Valor Líquido": netValue
-        };
-    });
-
-    const ws = XLSX.utils.json_to_sheet(dataToExport);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "Relatorio_Depreciacao");
-
-    XLSX.writeFile(wb, `relatorio_depreciacao_${new Date().toISOString().split('T')[0]}.xlsx`);
-    toast.success("Relatório de depreciação exportado com sucesso!");
   };
 
   const handleExportReport = async (clickedSchedule: InventorySchedule) => {
@@ -395,7 +285,7 @@ export default function ReportsPage() {
       const doc = new jsPDF();
       let logoData: string | null = null;
       try {
-        logoData = await getBase64ImageFromURL("/oba.svg");
+        logoData = await getBase64ImageFromURL("/cofco.png");
       } catch (error) {
         console.warn("Logo não carregado:", error);
       }
@@ -407,16 +297,16 @@ export default function ReportsPage() {
         // Watermark
         if (logoData) {
           doc.saveGraphicsState();
-          doc.setGState(new (doc as any).GState({ opacity: 0.1 }));
-          const wmWidth = 80;
-          const wmHeight = 40;
+          doc.setGState(new (doc as any).GState({ opacity: 0.4 }));
+          const wmWidth = 120;
+          const wmHeight = 60;
           const wmX = (pageWidth - wmWidth) / 2;
           const wmY = (pageHeight - wmHeight) / 2;
           doc.addImage(logoData, 'PNG', wmX, wmY, wmWidth, wmHeight);
           doc.restoreGraphicsState();
 
           // Header
-          doc.addImage(logoData, 'PNG', 14, 10, 25, 15);
+          doc.addImage(logoData, 'PNG', 14, 10, 40, 24);
         }
         doc.setFontSize(16);
         doc.setTextColor(40);
@@ -539,7 +429,7 @@ export default function ReportsPage() {
       </h1>
 
       <Tabs defaultValue="status-history" className="w-full">
-        <TabsList className="grid w-full grid-cols-3 h-auto p-1 gap-1">
+        <TabsList className="grid w-full grid-cols-2 h-auto p-1 gap-1">
           <TabsTrigger 
             value="status-history" 
             className="data-[state=active]:bg-blue-600 data-[state=active]:text-white text-slate-600 text-[144%] py-1 font-bold transition-all border border-blue-600 shadow-md rounded-md"
@@ -547,16 +437,10 @@ export default function ReportsPage() {
             Rastreabilidade
           </TabsTrigger>
           <TabsTrigger 
-            value="depreciation" 
-            className="data-[state=active]:bg-emerald-600 data-[state=active]:text-white text-slate-600 text-[144%] py-1 font-bold transition-all border border-emerald-600 shadow-md rounded-md"
-          >
-            Depreciação
-          </TabsTrigger>
-          <TabsTrigger 
             value="inventory-history" 
             className="data-[state=active]:bg-orange-600 data-[state=active]:text-white text-slate-600 text-[144%] py-1 font-bold transition-all border border-orange-600 shadow-md rounded-md"
           >
-            Histórico Inventários
+            Histórico de Inventários
           </TabsTrigger>
         </TabsList>
 
@@ -629,188 +513,6 @@ export default function ReportsPage() {
       </Card>
       </TabsContent>
 
-      {/* Seção de Depreciação/Amortização */}
-      <TabsContent value="depreciation">
-      <Card>
-        <CardHeader className="pb-3">
-          <div className="flex items-center justify-between">
-            <CardTitle className="flex items-center gap-2 text-slate-700 text-xl">
-              <TrendingDown className="h-6 w-6" />
-              Relatório de Depreciação/Amortização
-            </CardTitle>
-            <div className="flex items-center gap-2">
-              <Button 
-                  variant="ghost" 
-                  size="sm" 
-                  onClick={() => setDepreciationType(prev => prev === 'fiscal' ? 'corporate' : 'fiscal')}
-                  className="text-xs text-slate-400 hover:text-slate-600"
-              >
-                  {depreciationType === 'fiscal' ? 'Visão Fiscal' : 'Visão Societária'}
-              </Button>
-              <Button size="sm" onClick={handleExportDepreciation} className="bg-green-600 hover:bg-green-700 text-white">
-                <Download className="h-4 w-4 mr-2" />
-                Exportar Excel
-              </Button>
-            </div>
-          </div>
-        </CardHeader>
-        <CardContent>
-          {Object.entries(assetsByDate).map(([date, groupAssets]) => {
-            const runTime = groupAssets.find((a: any) => a.lastDepreciationRunAt)?.lastDepreciationRunAt;
-            const isExpanded = expandedDepreciationDates[date];
-            
-            const groupTotals = groupAssets.reduce((acc: any, asset: any) => {
-                const assetExpenses = expenses.filter(e => String(e.assetId) === String(asset.id));
-                const totalCost = assetExpenses.reduce((sum: number, curr: any) => sum + Number(curr.amount), Number(asset.value || 0));
-
-                const normalize = (str: string) => str?.toLowerCase().trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "") || "";
-                const assetClassDef = assetClasses?.find((c: any) => normalize(c.name) === normalize(asset.assetClass));
-                const usefulLifeYears = depreciationType === 'corporate' 
-                    ? (Number(asset.corporateUsefulLife) || Number(assetClassDef?.corporateUsefulLife) || 0)
-                    : (Number(asset.usefulLife) || Number(assetClassDef?.usefulLife) || 0);
-
-                const residualValue = Number(asset.residualValue || 0);
-                const totalQuotas = usefulLifeYears * 12;
-                let monthlyQuota = 0;
-                let calculatedQuotas = 0;
-                let accumulated = 0;
-
-                if (usefulLifeYears > 0) {
-                    monthlyQuota = Math.max(0, totalCost - residualValue) / (usefulLifeYears * 12);
-                    if (asset.startDate && asset.lastDepreciationDate) {
-                        const start = getLocalDateFromISO(asset.startDate);
-                        start.setMonth(start.getMonth() + 1, 1); 
-
-                        const end = getLocalDateFromISO(asset.lastDepreciationDate);
-                        const startMonthIndex = start.getFullYear() * 12 + start.getMonth();
-                        const endMonthIndex = end.getFullYear() * 12 + end.getMonth();
-                        const monthsDiff = endMonthIndex - startMonthIndex + 1;
-
-                        calculatedQuotas = Math.max(0, Math.min(monthsDiff, totalQuotas));
-                        accumulated = calculatedQuotas * monthlyQuota;
-                    }
-                }
-
-                const netValue = totalCost - accumulated;
-
-                return {
-                    totalCost: acc.totalCost + totalCost,
-                    monthlyQuota: acc.monthlyQuota + monthlyQuota,
-                    accumulated: acc.accumulated + accumulated,
-                    netValue: acc.netValue + netValue
-                };
-            }, { totalCost: 0, monthlyQuota: 0, accumulated: 0, netValue: 0 });
-            
-            return (
-            <div key={date} className="mb-4 last:mb-0">
-                <h3 
-                    className="text-sm font-semibold text-slate-500 mb-2 flex items-center gap-2 uppercase tracking-wider bg-slate-50 p-2 rounded border cursor-pointer hover:bg-slate-100 transition-colors select-none"
-                    onClick={() => toggleDepreciationDate(date)}
-                >
-                    {isExpanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
-                    <CalendarIcon className="h-4 w-4" />
-                    {date === "Não Calculado" ? "Não Calculado" : (
-                        <div className="flex items-center gap-2">
-                            <span>Data do Cálculo: {new Date(date + 'T12:00:00').toLocaleDateString('pt-BR')}</span>
-                            {runTime && <span className="text-xs text-muted-foreground font-normal normal-case border-l pl-2">Processado em: {new Date(runTime).toLocaleString('pt-BR')}</span>}
-                        </div>
-                    )}
-                    <span className="ml-auto text-xs font-normal normal-case bg-white px-2 py-0.5 rounded border">
-                        {groupAssets.length} ativos
-                    </span>
-                </h3>
-                {isExpanded && (
-                <div className="rounded-md border overflow-hidden">
-                    <Table>
-                    <TableHeader>
-                        <TableRow>
-                        <TableHead>Ativo</TableHead>
-                        <TableHead>Plaqueta</TableHead>
-                        <TableHead>Classe</TableHead>
-                        <TableHead>Status</TableHead>
-                        <TableHead>Data Início</TableHead>
-                        <TableHead className="text-center">Qtd. Cotas</TableHead>
-                        <TableHead className="text-right">Custo Total</TableHead>
-                        <TableHead className="text-right">Cota Mensal</TableHead>
-                        <TableHead className="text-right">Deprec. Acumulada</TableHead>
-                        <TableHead className="text-right">Valor Líquido</TableHead>
-                        </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                        {groupAssets.map((asset: any) => {
-                            const assetExpenses = expenses.filter(e => String(e.assetId) === String(asset.id));
-                            const totalCost = assetExpenses.reduce((acc: number, curr: any) => acc + Number(curr.amount), Number(asset.value || 0));
-
-                            const normalize = (str: string) => str?.toLowerCase().trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "") || "";
-                            const assetClassDef = assetClasses?.find((c: any) => normalize(c.name) === normalize(asset.assetClass));
-                            const usefulLifeYears = depreciationType === 'corporate' 
-                                ? (Number(asset.corporateUsefulLife) || Number(assetClassDef?.corporateUsefulLife) || 0)
-                                : (Number(asset.usefulLife) || Number(assetClassDef?.usefulLife) || 0);
-
-                            const residualValue = Number(asset.residualValue || 0);
-                            const totalQuotas = usefulLifeYears * 12;
-                            let monthlyQuota = 0;
-                            let calculatedQuotas = 0;
-                            let accumulated = 0;
-
-                            if (usefulLifeYears > 0) {
-                                monthlyQuota = Math.max(0, totalCost - residualValue) / (usefulLifeYears * 12);
-                                if (asset.startDate && asset.lastDepreciationDate) {
-                                    const start = getLocalDateFromISO(asset.startDate);
-                                    start.setMonth(start.getMonth() + 1, 1); // Regra do mês seguinte (igual ao Dashboard)
-
-                                    const end = getLocalDateFromISO(asset.lastDepreciationDate);
-                                    const startMonthIndex = start.getFullYear() * 12 + start.getMonth();
-                                    const endMonthIndex = end.getFullYear() * 12 + end.getMonth();
-                                    const monthsDiff = endMonthIndex - startMonthIndex + 1;
-
-                                    calculatedQuotas = Math.max(0, Math.min(monthsDiff, totalQuotas));
-                                    accumulated = calculatedQuotas * monthlyQuota;
-                                }
-                            }
-
-                            const netValue = totalCost - accumulated;
-
-                            return (
-                                <TableRow key={asset.id}>
-                                    <TableCell className="font-medium">{asset.name}</TableCell>
-                                    <TableCell>{asset.tagNumber || "-"}</TableCell>
-                                    <TableCell>{asset.assetClass || "-"}</TableCell>
-                                    <TableCell className="capitalize">{asset.status?.replace('_', ' ') || "-"}</TableCell>
-                                    <TableCell>{asset.startDate ? new Date(asset.startDate).toLocaleDateString('pt-BR') : "-"}</TableCell>
-                                    <TableCell className="text-center">{calculatedQuotas} / {totalQuotas}</TableCell>
-                                    <TableCell className="text-right">R$ {totalCost.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</TableCell>
-                                    <TableCell className="text-right">R$ {monthlyQuota.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</TableCell>
-                                    <TableCell className="text-right text-red-600">R$ {accumulated.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</TableCell>
-                                    <TableCell className="text-right font-bold">R$ {netValue.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</TableCell>
-                                </TableRow>
-                            );
-                        })}
-                    </TableBody>
-                    <tfoot className="bg-slate-50 font-bold border-t">
-                        <TableRow>
-                            <TableCell colSpan={6} className="text-right">TOTAIS</TableCell>
-                            <TableCell className="text-right">R$ {groupTotals.totalCost.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</TableCell>
-                            <TableCell className="text-right">R$ {groupTotals.monthlyQuota.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</TableCell>
-                            <TableCell className="text-right text-red-600">R$ {groupTotals.accumulated.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</TableCell>
-                            <TableCell className="text-right font-bold">R$ {groupTotals.netValue.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</TableCell>
-                        </TableRow>
-                    </tfoot>
-                    </Table>
-                </div>
-                )}
-            </div>
-            );
-          })}
-          {(!assets || assets.length === 0) && (
-            <div className="text-center py-8 text-muted-foreground">
-                Nenhum ativo encontrado.
-            </div>
-          )}
-        </CardContent>
-      </Card>
-      </TabsContent>
-
       {/* Seção de Histórico de Inventários Concluídos */}
       <TabsContent value="inventory-history">
       <div className="space-y-6">
@@ -831,7 +533,7 @@ export default function ReportsPage() {
                     <div className="flex items-center gap-2 mb-2">
                       <CalendarIcon className="h-5 w-5 text-blue-600" />
                       <span className="font-medium text-slate-800 text-lg">
-                        Realizado em: {getLocalDateFromISO(schedule.date).toLocaleDateString()}
+                        Realizado em: {getLocalDateFromISO(schedule.date).toLocaleDateString('pt-BR')}
                       </span>
                     </div>
                     <div className="text-lg text-slate-600 mb-2">

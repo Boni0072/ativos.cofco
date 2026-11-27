@@ -151,7 +151,35 @@ function vitePluginManusDebugCollector(): Plugin {
   };
 }
 
-const plugins = [react(), tailwindcss(), vitePluginManusRuntime(), vitePluginManusDebugCollector()];
+const manusRuntime = vitePluginManusRuntime();
+const runtimeTransformIndexHtml = manusRuntime.transformIndexHtml;
+if (typeof runtimeTransformIndexHtml === "function") {
+  manusRuntime.transformIndexHtml = async function (
+    this: ThisParameterType<typeof runtimeTransformIndexHtml>,
+    html,
+    context
+  ) {
+    const result = await runtimeTransformIndexHtml.call(this, html, context);
+    if (!Array.isArray(result)) return result;
+
+    return result.map((tag) => {
+      if (tag.attrs?.id !== "manus-runtime" || typeof tag.children !== "string") {
+        return tag;
+      }
+
+      // Avoid the blocked unload event while preserving the runtime's exit notification.
+      return {
+        ...tag,
+        children: tag.children.replace(
+          'window.addEventListener("unload"',
+          'window.addEventListener("pagehide"'
+        ),
+      };
+    });
+  };
+}
+
+const plugins = [react(), tailwindcss(), manusRuntime, vitePluginManusDebugCollector()];
 
 export default defineConfig({
   plugins,
@@ -171,10 +199,17 @@ export default defineConfig({
   },
   server: {
     host: true,
+    port: 5173,
+    origin: process.env.NODE_ENV === 'development' ? 'http://localhost:3000' : undefined,
     allowedHosts: [
       "localhost",
       "127.0.0.1",
     ],
+    hmr: {
+      protocol: 'ws',
+      host: 'localhost',
+      port: 3000,
+    },
     proxy: {
       "/api": {
         target: "http://localhost:3000",

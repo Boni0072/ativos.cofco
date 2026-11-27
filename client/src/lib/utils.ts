@@ -5,7 +5,11 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
+const hasUserInteracted = () => navigator.userActivation?.hasBeenActive === true;
+
 export const playSuccessSound = () => {
+  if (!hasUserInteracted()) return;
+
   try {
     // Usa Web Audio API para não depender de arquivos externos
     const AudioContext = window.AudioContext || (window as any).webkitAudioContext;
@@ -37,6 +41,8 @@ export const playSuccessSound = () => {
 };
 
 export const playErrorSound = () => {
+  if (!hasUserInteracted()) return;
+
   try {
     const AudioContext = window.AudioContext || (window as any).webkitAudioContext;
     if (!AudioContext) return;

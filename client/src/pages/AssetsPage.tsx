@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import { db } from "@/lib/firebase";
-import { collection, onSnapshot, addDoc, updateDoc, deleteDoc, doc } from "firebase/firestore";
+import { collection, onSnapshot, addDoc, updateDoc, deleteDoc, doc, query, orderBy, limit } from "firebase/firestore";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -53,6 +53,7 @@ export default function AssetsPage() {
   const [expenses, setExpenses] = useState<any[]>([]);
   const [assetClasses, setAssetClasses] = useState<any[]>([]);
   const [costCenters, setCostCenters] = useState<any[]>([]);
+  const [inventorySchedules, setInventorySchedules] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
@@ -84,6 +85,14 @@ export default function AssetsPage() {
     const unsubscribe = onSnapshot(collection(db, "cost_centers"), (snapshot) => {
       const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
       setCostCenters(data);
+    });
+    return () => unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    const schedulesQuery = query(collection(db, "inventory_schedules"), orderBy("completedAt", "desc"), limit(100));
+    const unsubscribe = onSnapshot(schedulesQuery, (snapshot) => {
+      setInventorySchedules(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
     });
     return () => unsubscribe();
   }, []);
@@ -150,6 +159,30 @@ export default function AssetsPage() {
     return new Date(isoString);
   };
 
+  const getLatestInventoryLocation = (asset: any) => {
+    const inventoryLocations = inventorySchedules.flatMap(schedule =>
+      (schedule.results || [])
+        .filter((result: any) => result.assetId === asset.id)
+        .map((result: any) => {
+          const location = result.location || result.gpsLocation ||
+            (result.latitude !== undefined && result.longitude !== undefined ? result : null);
+          return location ? {
+            ...location,
+            capturedAt: location.capturedAt || location.timestamp || schedule.completedAt || schedule.createdAt || schedule.date,
+          } : null;
+        })
+        .filter(Boolean)
+    );
+    const locations = [asset.gpsLocation, ...inventoryLocations].filter(location =>
+      Number.isFinite(Number(location?.latitude)) && Number.isFinite(Number(location?.longitude))
+    );
+    const captureTime = (location: any) => {
+      const date = location?.capturedAt ? getLocalDateFromISO(location.capturedAt) : null;
+      return date && Number.isFinite(date.getTime()) ? date.getTime() : 0;
+    };
+    return locations.sort((a, b) => captureTime(b) - captureTime(a))[0];
+  };
+
   const handleView = (asset: any) => {
     setViewingAsset(asset);
     setViewOpen(true);
@@ -206,13 +239,9 @@ export default function AssetsPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.projectId) {
-      toast.error("Selecione uma obra para o ativo");
-      return;
-    }
 
     const payload = {
-      projectId: formData.projectId,
+      projectId: formData.projectId || null,
       assetNumber: formData.assetNumber,
       name: formData.name,
       description: formData.description || "",
@@ -238,7 +267,6 @@ export default function AssetsPage() {
       } else {
         await addDoc(collection(db, "assets"), {
           ...payload,
-          status: "planejamento",
           createdAt: new Date().toISOString()
         });
         toast.success("Ativo criado com sucesso!");
@@ -796,6 +824,11 @@ export default function AssetsPage() {
                   {expandedSections.details && (
                   (() => {
                     const totalAssetValue = getAssetValue(viewingAsset);
+                    const gpsLocation = getLatestInventoryLocation(viewingAsset);
+                    const gpsLatitude = Number(gpsLocation?.latitude);
+                    const gpsLongitude = Number(gpsLocation?.longitude);
+                    const hasGpsCoordinates = Number.isFinite(gpsLatitude) && Number.isFinite(gpsLongitude);
+                    const gpsCapturedAt = gpsLocation?.capturedAt ? getLocalDateFromISO(gpsLocation.capturedAt) : null;
                     const normalize = (str: string) => str?.toLowerCase().trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "") || "";
                     
                     const assetClassDef = assetClasses?.find(c => normalize(c.name) === normalize(viewingAsset.assetClass));
@@ -851,7 +884,7 @@ export default function AssetsPage() {
                 <div className="col-span-1 space-y-1">
                   <label className="text-sm font-medium text-muted-foreground uppercase tracking-wider">Status</label>
                   <div className="inline-flex items-center px-2.5 py-0.5 rounded-full text-sm font-medium bg-blue-100 text-blue-800 capitalize">
-                    {viewingAsset.status?.replace('_', ' ')}
+                    {viewingAsset.status?.replace(/_/g, ' ') || "Sem status"}
                   </div>
                 </div>
                 <div className="col-span-1 space-y-1">
@@ -896,6 +929,32 @@ export default function AssetsPage() {
                       ? `R$ ${totalAssetValue.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` 
                       : "-"}
                   </p>
+                </div>
+                <div className="col-span-9 space-y-1">
+                  <label className="text-sm font-medium text-muted-foreground uppercase tracking-wider">Localização GPS</label>
+                  {hasGpsCoordinates ? (
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-base">
+                        <span>{gpsLatitude.toFixed(6)}, {gpsLongitude.toFixed(6)}</span>
+                        <a
+                          href={`https://www.google.com/maps?q=${gpsLatitude},${gpsLongitude}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-blue-600 hover:underline"
+                        >
+                          Abrir no mapa
+                        </a>
+                        {gpsLocation.accuracy !== undefined && (
+                          <span className="text-sm text-muted-foreground">Precisão: ±{Math.round(Number(gpsLocation.accuracy))} m</span>
+                        )}
+                        {gpsCapturedAt && (
+                          <span className="text-sm text-muted-foreground">
+                            Capturado em {gpsCapturedAt.toLocaleString("pt-BR")}
+                          </span>
+                        )}
+                      </div>
+                  ) : (
+                      <p className="text-base text-muted-foreground">Nenhuma localização GPS registrada.</p>
+                  )}
                 </div>
 
                 <div className="col-span-9 grid grid-cols-2 gap-6">
@@ -1301,21 +1360,23 @@ export default function AssetsPage() {
                   />
                 </div>
               </div>
-              <div>
-                <label className="text-sm font-medium">Obra</label>
-                <Select value={formData.projectId} onValueChange={(v) => setFormData({ ...formData, projectId: v })}>
-                  <SelectTrigger>
-                    <SelectValue placeholder="Selecione uma obra" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {projects?.map((p) => (
-                      <SelectItem key={p.id} value={p.id.toString()}>
-                        {p.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+              {editingId && (
+                <div>
+                  <label className="text-sm font-medium">Obra</label>
+                  <Select value={formData.projectId} onValueChange={(v) => setFormData({ ...formData, projectId: v })}>
+                    <SelectTrigger>
+                      <SelectValue placeholder="Selecione uma obra" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {projects?.map((p) => (
+                        <SelectItem key={p.id} value={p.id.toString()}>
+                          {p.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
               <div>
                 <label className="text-sm font-medium">Nome do Ativo</label>
                 <Input
@@ -1531,7 +1592,7 @@ export default function AssetsPage() {
                         <TableCell onClick={(e) => e.stopPropagation()}>
                           <Select value={asset.status} onValueChange={(v) => handleStatusChange(asset, v)}>
                             <SelectTrigger className="w-[140px] h-9 text-sm">
-                              <SelectValue />
+                              <SelectValue placeholder="Sem status" />
                             </SelectTrigger>
                             <SelectContent>
                               <SelectItem value="planejamento">Planejamento</SelectItem>

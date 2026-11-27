@@ -1,9 +1,9 @@
 import { useState, useEffect, useRef } from "react";
 import { db } from "@/lib/firebase";
-import { collection, addDoc, updateDoc, deleteDoc, doc, onSnapshot } from "firebase/firestore";
+import { collection, addDoc, updateDoc, deleteDoc, doc, onSnapshot, query, limit } from "firebase/firestore";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogTrigger, DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -23,13 +23,12 @@ export const ROLES = [
 
 // Páginas disponíveis para controle de acesso
 export const AVAILABLE_PAGES = [
-  { id: "dashboard", label: "Dashboard" },
-  { id: "projects", label: "Obras" },
-  { id: "budgets", label: "Budgets" },
+  { id: "dashboard", label: "Painel" },
   { id: "assets", label: "Cadastro de Ativos" },
+  { id: "asset-expenses", label: "Despesas de Ativos" },
   { id: "asset-movements", label: "Movimentações" },
-  { id: "asset-depreciation", label: "Depreciação" },
   { id: "inventory", label: "Inventário de Ativos" },
+  { id: "planta-baixa", label: "Planta Baixa" },
   { id: "reports", label: "Relatórios" },
   { id: "accounting", label: "Estrutura Contábil" },
   { id: "users", label: "Usuários" },
@@ -41,7 +40,7 @@ export default function UserPage() {
   const [searchTerm, setSearchTerm] = useState("");
 
   useEffect(() => {
-    const unsubscribe = onSnapshot(collection(db, "users"), (snapshot) => {
+    const unsubscribe = onSnapshot(query(collection(db, "users"), limit(50)), (snapshot) => {
       const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
       setUsers(data);
       setIsLoading(false);
@@ -224,7 +223,7 @@ export default function UserPage() {
     
     ws['!cols'] = [{ wch: 30 }, { wch: 30 }, { wch: 15 }, { wch: 50 }];
     
-    XLSX.utils.book_append_sheet(wb, ws, "Template Usuários");
+    XLSX.utils.book_append_sheet(wb, ws, "Modelo de Usuários");
 
     // Adiciona aba de referência com IDs
     const refHeaders = ["ID da Página", "Descrição da Página", "", "ID do Perfil", "Descrição do Perfil"];
@@ -366,6 +365,11 @@ Equipe de Obras`;
           <DialogContent className="sm:max-w-[500px]">
             <DialogHeader>
               <DialogTitle>{editingId ? "Editar Usuário" : "Novo Usuário"}</DialogTitle>
+              <DialogDescription>
+                {editingId
+                  ? "Atualize os dados e as permissões deste usuário."
+                  : "Preencha os dados e as permissões para cadastrar um usuário."}
+              </DialogDescription>
             </DialogHeader>
             <form onSubmit={handleSubmit} className="space-y-4">
               <div>

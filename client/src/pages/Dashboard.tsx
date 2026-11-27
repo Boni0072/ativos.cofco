@@ -4,7 +4,9 @@ import { collection, onSnapshot, updateDoc, doc } from "firebase/firestore";
 import { ResponsiveContainer, RadarChart, PolarGrid, PolarAngleAxis, PolarRadiusAxis, Radar, Tooltip as RechartsTooltip, PieChart, Pie, Cell, Legend, BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, LabelList, Mail } from 'recharts';
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Loader2, TrendingUp, DollarSign, Package, Activity, BarChart3, ArrowUpRight, AlertTriangle, TrendingDown, Target, Wallet, X, ChevronDown, ChevronRight, ClipboardList, Calendar, CheckCircle2, Clock, FileText, ChevronLeft, Bell, Check, Eye, ArrowRightLeft } from "lucide-react";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Loader2, TrendingUp, DollarSign, Package, Activity, BarChart3, ArrowUpRight, AlertTriangle, TrendingDown, Target, Wallet, X, ChevronDown, ChevronRight, Calendar, Clock, FileText, ChevronLeft, Bell, Check, Eye, ArrowRightLeft } from "lucide-react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useLocation } from "wouter";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog";
@@ -40,19 +42,6 @@ const getAssetValue = (asset: any, allExpenses: any[]) => {
 
 const normalize = (str: string) => str?.toLowerCase().trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "") || "";
 
-const STATUS_COLORS: Record<string, string> = {
-  aguardando_classificacao: '#3b82f6', // blue-500
-  aguardando_engenharia: '#eab308', // yellow-500
-  aguardando_diretoria: '#f97316', // orange-500
-  aprovado: '#22c55e', // green-500
-  rejeitado: '#ef4444', // red-500
-  planejamento: '#64748b', // slate-500
-  em_andamento: '#a855f7', // purple-500
-  concluido: '#14b8a6', // teal-500
-  pausado: '#ec4899', // pink-500
-  sem_status: '#94a3b8' // slate-400
-};
-
 const MOVEMENT_TYPES = [
     { value: "transfer_project", label: "Transferência entre Obras", type: "transfer" },
     { value: "transfer_cost_center", label: "Transferência de Centro de Custo", type: "transfer" },
@@ -70,6 +59,28 @@ const statusLabels: { [key: string]: string } = {
     em_transito: "Em Trânsito"
 };
 
+const SCHEDULE_STATUS_LABELS = {
+  pending: "Pendente",
+  completed: "Concluído",
+  waiting_approval: "Em Aprovação"
+} as const;
+
+const ASSET_SCHEDULE_STATUS_CHART = [
+  { status: 'pending', label: 'Agendado', color: '#3b82f6' },
+  { status: 'completed', label: 'Realizado', color: '#22c55e' },
+  { status: 'waiting_approval', label: 'Pendente', color: '#f97316' }
+] as const;
+
+const MOVEMENT_PERIOD_OPTIONS = [
+  { value: 'all', label: 'Todo o histórico' },
+  { value: 'today', label: 'Hoje' },
+  { value: 'last_7_days', label: 'Últimos 7 dias' },
+  { value: 'last_30_days', label: 'Últimos 30 dias' },
+  { value: 'current_month', label: 'Mês atual' },
+  { value: 'current_year', label: 'Ano atual' },
+  { value: 'custom', label: 'Período personalizado' }
+] as const;
+
 // Helper para processar datas do Firestore (Timestamp) ou Strings ISO
 const parseDate = (value: any): Date => {
   if (!value) return new Date();
@@ -78,21 +89,41 @@ const parseDate = (value: any): Date => {
   return new Date(value);
 };
 
+const getScheduleAssetIds = (schedule: any): string[] => {
+  const assetIds = Array.isArray(schedule?.assetIds) ? schedule.assetIds : [];
+  const resultAssetIds = Array.isArray(schedule?.results)
+    ? schedule.results.map((result: any) => result.assetId)
+    : [];
+  return [...new Set([...assetIds, ...resultAssetIds].filter(Boolean).map(String))];
+};
+
+const getMovementDayKey = (value: any): string | null => {
+  if (!value) return null;
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+
+  const date = parseDate(value);
+  if (!Number.isFinite(date.getTime())) return null;
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+};
+
 export default function Dashboard() {
   const { user } = useAuth();
-  const [viewMode, setViewMode] = useState<'budget' | 'assets'>('budget');
+  const [viewMode, setViewMode] = useState<'assets'>('assets');
   const [depreciationType, setDepreciationType] = useState<'fiscal' | 'corporate'>('fiscal');
   const [showBurnRateDetails, setShowBurnRateDetails] = useState(false);
   const [showAssetsModal, setShowAssetsModal] = useState(false);
+  const [scheduleStatusFilter, setScheduleStatusFilter] = useState<'all' | keyof typeof SCHEDULE_STATUS_LABELS>('all');
+  const [dailyMovementPeriod, setDailyMovementPeriod] = useState<typeof MOVEMENT_PERIOD_OPTIONS[number]['value']>('all');
+  const [customMovementStart, setCustomMovementStart] = useState('');
+  const [customMovementEnd, setCustomMovementEnd] = useState('');
   const [isTablesExpanded, setIsTablesExpanded] = useState(false);
-  const [isInventoryDataExpanded, setIsInventoryDataExpanded] = useState(false);
   const [isAssetsExpanded, setIsAssetsExpanded] = useState(false);
   const [isScheduleAnalysisExpanded, setIsScheduleAnalysisExpanded] = useState(false);
   const [isMovementsExpanded, setIsMovementsExpanded] = useState(false);
   const [depreciationModalData, setDepreciationModalData] = useState<any | null>(null);
   const [selectedMonthDrilldown, setSelectedMonthDrilldown] = useState<{ monthIndex: number, year: number, schedules: any[] } | null>(null);
   const [selectedDayDrilldown, setSelectedDayDrilldown] = useState<{ day: number, schedules: any[] } | null>(null);
-  const [selectedStatusDrilldown, setSelectedStatusDrilldown] = useState<{ status: string, assets: any[] } | null>(null);
+  const [selectedStatusDrilldown, setSelectedStatusDrilldown] = useState<{ status: string, scheduleStatus: string, assets: any[] } | null>(null);
 
   const [projects, setProjects] = useState<any[]>([]);
   const [costCenters, setCostCenters] = useState<any[]>([]);
@@ -194,8 +225,6 @@ export default function Dashboard() {
     }, 0);
   }, [assets, expenses]);
 
-  const assetsInProgress = assets?.filter(a => a.status !== 'concluido').length || 0;
-  const assetsCompleted = assets?.filter(a => a.status === 'concluido').length || 0;
   const totalAssets = assets?.length || 0;
 
   // Inventory Metrics
@@ -203,7 +232,24 @@ export default function Dashboard() {
   const completedSchedules = schedules?.filter(s => s.status === 'completed').length || 0;
   const pendingSchedules = schedules?.filter(s => s.status === 'pending').length || 0;
   const waitingApprovalSchedules = schedules?.filter(s => s.status === 'waiting_approval').length || 0;
-  const inventoryCompletionRate = totalSchedules > 0 ? (completedSchedules / totalSchedules) * 100 : 0;
+  const scheduleStatusCounts = {
+    pending: pendingSchedules,
+    completed: completedSchedules,
+    waiting_approval: waitingApprovalSchedules,
+    total: totalSchedules
+  };
+  const scheduledAssetRows = useMemo(() => {
+    const rows: { asset: any; schedule: any; result: any }[] = [];
+    schedules.forEach(schedule => {
+      getScheduleAssetIds(schedule).forEach(assetId => {
+        const asset = assets.find(item => String(item.id) === assetId);
+        if (!asset) return;
+        const result = (schedule.results || []).find((item: any) => String(item.assetId) === assetId);
+        rows.push({ asset, schedule, result });
+      });
+    });
+    return rows.sort((a, b) => parseDate(b.schedule.date).getTime() - parseDate(a.schedule.date).getTime());
+  }, [assets, schedules]);
 
   // Asset Classes Metrics (Calculated)
   const assetClassesData = useMemo(() => {
@@ -597,6 +643,133 @@ export default function Dashboard() {
     return { stats, performanceData, recentMovements };
   }, [movements, costCenters, assets, expenses]);
 
+  const dailyMovementData = useMemo(() => {
+    const dailyData = new Map<string, {
+      dateKey: string;
+      name: string;
+      movementCount: number;
+      inCount: number;
+      outCount: number;
+      entradas: number;
+      saidas: number;
+      inMovements: any[];
+      outMovements: any[];
+    }>();
+
+    movements.forEach(movement => {
+      if (movement.status === 'rejected') return;
+      const dayKey = getMovementDayKey(movement.date);
+      if (!dayKey) return;
+
+      const dateParts = dayKey.split('-').map(Number);
+      const name = new Date(dateParts[0], dateParts[1] - 1, dateParts[2])
+        .toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit' });
+      if (!dailyData.has(dayKey)) {
+        dailyData.set(dayKey, {
+          dateKey: dayKey,
+          name,
+          movementCount: 0,
+          inCount: 0,
+          outCount: 0,
+          entradas: 0,
+          saidas: 0,
+          inMovements: [],
+          outMovements: []
+        });
+      }
+
+      const day = dailyData.get(dayKey)!;
+      day.movementCount++;
+      let value = Number(movement.value || 0);
+      if (value === 0 && movement.assetId) {
+        const asset = assets.find(item => String(item.id) === String(movement.assetId));
+        if (asset) value = getAssetValue(asset, expenses);
+      }
+
+      if (movement.movementCategory === 'transfer') {
+        day.inCount++;
+        day.outCount++;
+        day.entradas += value;
+        day.saidas += value;
+        day.inMovements.push({ ...movement, id: `${movement.id}-in` });
+        day.outMovements.push({ ...movement, id: `${movement.id}-out` });
+      } else if (movement.movementCategory === 'write_off' || movement.movementCategory === 'partial_write_off') {
+        day.outCount++;
+        day.saidas += value;
+        day.outMovements.push({ ...movement, id: `${movement.id}-out` });
+      }
+    });
+
+    return Array.from(dailyData.entries())
+      .sort(([dateA], [dateB]) => dateA.localeCompare(dateB))
+      .map(([, data]) => data);
+  }, [movements, assets, expenses]);
+
+  const filteredDailyMovementData = useMemo(() => {
+    const today = new Date();
+    const todayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+    const formatDateKey = (date: Date) =>
+      `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    let startDate: Date;
+    let endDate: Date;
+
+    if (dailyMovementPeriod === 'all') {
+      if (!dailyMovementData.length) return [];
+      const firstDate = dailyMovementData[0].dateKey.split('-').map(Number);
+      const lastDate = dailyMovementData[dailyMovementData.length - 1].dateKey.split('-').map(Number);
+      startDate = new Date(firstDate[0], firstDate[1] - 1, firstDate[2]);
+      endDate = new Date(lastDate[0], lastDate[1] - 1, lastDate[2]);
+    } else if (dailyMovementPeriod === 'custom') {
+      if (!customMovementStart && !customMovementEnd) return [];
+      const firstDate = dailyMovementData[0]?.dateKey.split('-').map(Number);
+      const lastDate = dailyMovementData[dailyMovementData.length - 1]?.dateKey.split('-').map(Number);
+      const startKey = customMovementStart || (firstDate ? formatDateKey(new Date(firstDate[0], firstDate[1] - 1, firstDate[2])) : '');
+      const endKey = customMovementEnd || (lastDate
+        ? formatDateKey(new Date(lastDate[0], lastDate[1] - 1, lastDate[2]))
+        : formatDateKey(todayStart));
+      if (!startKey || !endKey) return [];
+      const startParts = startKey.split('-').map(Number);
+      const endParts = endKey.split('-').map(Number);
+      startDate = new Date(startParts[0], startParts[1] - 1, startParts[2]);
+      endDate = new Date(endParts[0], endParts[1] - 1, endParts[2]);
+    } else {
+      startDate = new Date(todayStart);
+      endDate = new Date(todayStart);
+      if (dailyMovementPeriod === 'last_7_days') startDate.setDate(startDate.getDate() - 6);
+      if (dailyMovementPeriod === 'last_30_days') startDate.setDate(startDate.getDate() - 29);
+      if (dailyMovementPeriod === 'current_month') {
+        startDate = new Date(today.getFullYear(), today.getMonth(), 1);
+        endDate = new Date(today.getFullYear(), today.getMonth() + 1, 0);
+      }
+      if (dailyMovementPeriod === 'current_year') {
+        startDate = new Date(today.getFullYear(), 0, 1);
+        endDate = new Date(today.getFullYear(), 11, 31);
+      }
+    }
+
+    if (startDate > endDate) return [];
+    const movementsByDate = new Map(dailyMovementData.map(item => [item.dateKey, item]));
+    const rangeData = [];
+    const date = new Date(startDate);
+    while (date <= endDate) {
+      const dateKey = formatDateKey(date);
+      const existing = movementsByDate.get(dateKey);
+      rangeData.push(existing || {
+        dateKey,
+        name: date.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit' }),
+        movementCount: 0,
+        inCount: 0,
+        outCount: 0,
+        entradas: 0,
+        saidas: 0,
+        inMovements: [],
+        outMovements: []
+      });
+      date.setDate(date.getDate() + 1);
+    }
+    return rangeData;
+  }, [dailyMovementData, dailyMovementPeriod, customMovementStart, customMovementEnd]);
+
   // Asset Movement Data (Current Year)
   const assetMovementData = useMemo(() => {
     if (!assets || !expenses || !assetClasses) return [];
@@ -864,277 +1037,17 @@ export default function Dashboard() {
         >
           <div className="animate-bounce">
             <img 
-              src="/oba.svg" 
+              src="/cofco.png" 
               alt="Alternar Visão" 
-              className={`w-12 h-12 transition-all duration-700 ease-in-out group-hover:scale-110 ${viewMode !== 'budget' ? 'rotate-[360deg]' : 'rotate-0'}`} 
+              className={`w-24 h-24 transition-all duration-700 ease-in-out group-hover:scale-110 drop-shadow-lg object-contain ${viewMode !== 'assets' ? 'rotate-[360deg]' : 'rotate-0'}`} 
             />
           </div>
         </Button>
         <h1 className="text-3xl font-bold text-slate-700">
-          {viewMode === 'budget' ? 'Dashboard: Controle Orçamentário' : 'Dashboard: Gestão de Ativos'}
+          Dashboard: Gestão de Ativos
         </h1>
       </div>
 
-      {/* Seção Controle de Budget (FP&A) */}
-      {viewMode === 'budget' && budgetMetrics && (
-        <div className="space-y-6 animate-in fade-in duration-500">
-            <div className="flex items-center gap-2 mb-4">
-                <div className="p-2 bg-emerald-100 rounded-lg">
-                    <Target className="w-6 h-6 text-emerald-700" />
-                </div>
-                <div>
-                    <h2 className="text-xl font-semibold text-slate-700">Controle Orçamentário (Budget)</h2>
-                    <p className="text-sm text-slate-500">Visão consolidada de execução e desvios</p>
-                </div>
-            </div>
-
-            {/* KPIs Principais */}
-            <div className="grid md:grid-cols-4 gap-4">
-                <Card className="border-l-4 border-l-blue-500 shadow-sm py-3 gap-1">
-                    <CardHeader className="pb-0">
-                        <CardTitle className="text-base font-medium text-slate-500 flex justify-between">
-                            Orçamento Total
-                            <Wallet className="h-4 w-4 text-blue-500" />
-                        </CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                        <div className="text-3xl font-bold text-slate-800">{formatCurrency(budgetMetrics.totalBudget)}</div>
-                        <p className="text-sm text-muted-foreground mt-1">Planejado para o período</p>
-                    </CardContent>
-                </Card>
-                <Card className={`border-l-4 shadow-sm py-3 gap-1 ${budgetMetrics.consumptionPct > 95 ? 'border-l-red-500' : budgetMetrics.consumptionPct > 80 ? 'border-l-yellow-500' : 'border-l-green-500'}`}>
-                    <CardHeader className="pb-0">
-                        <CardTitle className="text-base font-medium text-slate-500 flex justify-between">
-                            Realizado Acumulado
-                            <Activity className="h-4 w-4 text-slate-500" />
-                        </CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                        <div className="text-3xl font-bold text-slate-800">{formatCurrency(budgetMetrics.totalRealized)}</div>
-                        <div className="flex items-center gap-2 mt-1">
-                            <div className="h-2 w-full bg-slate-100 rounded-full overflow-hidden">
-                                <div 
-                                    className={`h-full ${budgetMetrics.consumptionPct > 100 ? 'bg-red-500' : 'bg-blue-600'}`} 
-                                    style={{ width: `${Math.min(budgetMetrics.consumptionPct, 100)}%` }} 
-                                />
-                            </div>
-                            <span className={`text-sm font-bold ${budgetMetrics.consumptionPct > 95 ? 'text-red-600' : 'text-slate-600'}`}>
-                                {budgetMetrics.consumptionPct.toFixed(1)}%
-                            </span>
-                        </div>
-                    </CardContent>
-                </Card>
-                <Card className="border-l-4 border-l-purple-500 shadow-sm py-3 gap-1">
-                    <CardHeader className="pb-0">
-                        <CardTitle className="text-base font-medium text-slate-500 flex justify-between">
-                            Saldo Disponível
-                            <TrendingDown className="h-4 w-4 text-purple-500" />
-                        </CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                        <div className={`text-3xl font-bold ${budgetMetrics.deviation < 0 ? 'text-red-600' : 'text-green-600'}`}>
-                            {formatCurrency(budgetMetrics.deviation)}
-                        </div>
-                        <p className="text-sm text-muted-foreground mt-1">
-                            {budgetMetrics.deviation < 0 ? 'Orçamento estourado' : 'Dentro do limite'}
-                        </p>
-                    </CardContent>
-                </Card>
-                <Card 
-                    className="border-l-4 border-l-orange-500 shadow-sm py-3 gap-1 cursor-pointer hover:bg-slate-50 transition-colors"
-                    onClick={() => setShowBurnRateDetails(!showBurnRateDetails)}
-                >
-                    <CardHeader className="pb-0">
-                        <CardTitle className="text-base font-medium text-slate-500 flex justify-between">
-                            Taxa de Queimação (Projeção)
-                            <TrendingUp className="h-4 w-4 text-orange-500" />
-                        </CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                        <div className="text-3xl font-bold text-slate-800">{formatCurrency(budgetMetrics.runRate)}</div>
-                        <p className="text-sm text-muted-foreground mt-1">Baseado no Taxa de Queimação mensal de {formatCurrency(budgetMetrics.burnRate)}</p>
-                        {showBurnRateDetails && (
-                            <div className="mt-4 pt-3 border-t border-orange-100 animate-in fade-in slide-in-from-top-2">
-                                <div className="space-y-3">
-                                    <div>
-                                        <p className="text-xs font-semibold text-slate-700">Fórmula (Run Rate):</p>
-                                        <code className="text-[10px] bg-slate-100 p-1 rounded block mt-1 text-slate-600">
-                                            (Gasto YTD / Meses Decorridos) × 12
-                                        </code>
-                                    </div>
-                                    
-                                    {budgetMetrics.runRate > budgetMetrics.totalBudget ? (
-                                        <div className="p-2 bg-red-50 text-red-700 rounded text-xs border border-red-100 flex gap-2 items-start">
-                                            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                                            <div>
-                                                <p className="font-semibold">Alerta de Desvio</p>
-                                                <p>Projeção excede o orçamento de {formatCurrency(budgetMetrics.totalBudget)}.</p>
-                                                <p className="mt-1 font-medium border-t border-red-200 pt-1">
-                                                    Ideal: Manter média mensal abaixo de {formatCurrency(budgetMetrics.totalBudget / 12)}.
-                                                </p>
-                                            </div>
-                                        </div>
-                                    ) : (
-                                        <div className="p-2 bg-emerald-50 text-emerald-700 rounded text-xs border border-emerald-100 flex gap-2 items-start">
-                                            <Target className="w-4 h-4 shrink-0 mt-0.5" />
-                                            <div>
-                                                <p className="font-semibold">Dentro da Meta</p>
-                                                <p>Projeção compatível com o orçamento total.</p>
-                                                <p className="mt-1 font-medium border-t border-emerald-200 pt-1">
-                                                    Teto Mensal: {formatCurrency(budgetMetrics.totalBudget / 12)}
-                                                </p>
-                                            </div>
-                                        </div>
-                                    )}
-                                </div>
-                            </div>
-                        )}
-                    </CardContent>
-                </Card>
-            </div>
-
-            <div className="grid md:grid-cols-2 gap-6">
-                {/* Gráfico de Evolução Mensal */}
-                <Card className="md:col-span-2">
-                    <CardHeader>
-                        <CardTitle className="text-lg font-semibold text-slate-700">Execução Orçamentária Mensal (Planejado vs Realizado)</CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                        <div className="h-[300px] w-full">
-                            <ResponsiveContainer width="100%" height="100%">
-                                <BarChart
-                                    data={budgetMetrics.monthlyEvolution}
-                                    margin={{
-                                        top: 60,
-                                        right: 30,
-                                        left: 20,
-                                        bottom: 5,
-                                    }}
-                                >
-                                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
-                                    <XAxis 
-                                        dataKey="name" 
-                                        axisLine={false} 
-                                        tickLine={false} 
-                                        tick={{ fill: '#64748b', fontSize: 14 }} 
-                                    />
-                                    <YAxis 
-                                        axisLine={false} 
-                                        tickLine={false} 
-                                        tick={{ fill: '#64748b', fontSize: 14 }} 
-                                        tickFormatter={(value) => new Intl.NumberFormat('pt-BR', { notation: "compact", compactDisplay: "short" }).format(value)} 
-                                    />
-                                    <RechartsTooltip
-                                        cursor={{ fill: '#f1f5f9' }}
-                                        contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }}
-                                        formatter={(value: number) => formatCurrency(value)}
-                                    />
-                                    <Legend 
-                                        wrapperStyle={{ paddingTop: '20px' }}
-                                        payload={[
-                                            { value: 'Planejado', type: 'rect', color: '#cbd5e1' },
-                                            { value: 'Realizado', type: 'rect', color: '#3b82f6' },
-                                            { value: 'Acima do Budget', type: 'rect', color: '#ef4444' }
-                                        ]}
-                                    />
-                                    <Bar dataKey="budget" name="Planejado" fill="#cbd5e1" radius={[4, 4, 0, 0]}>
-                                        <LabelList 
-                                            dataKey="budget" 
-                                            position="top" 
-                                            angle={-90}
-                                            offset={10}
-                                            formatter={(value: number) => value > 0 ? Math.round(value).toLocaleString('pt-BR') : ''} 
-                                            style={{ fill: '#94a3b8', fontSize: 14, textAnchor: 'start' }} 
-                                        />
-                                    </Bar>
-                                    <Bar dataKey="realized" name="Realizado" radius={[4, 4, 0, 0]}>
-                                        {budgetMetrics.monthlyEvolution.map((entry, index) => (
-                                            <Cell key={`cell-${index}`} fill={entry.realized > entry.budget ? '#ef4444' : '#3b82f6'} />
-                                        ))}
-                                        <LabelList 
-                                            dataKey="realized" 
-                                            position="top" 
-                                            angle={-90}
-                                            offset={10}
-                                            formatter={(value: number) => value > 0 ? Math.round(value).toLocaleString('pt-BR') : ''} 
-                                            style={{ fill: '#475569', fontSize: 14, fontWeight: 600, textAnchor: 'start' }} 
-                                        />
-                                    </Bar>
-                                </BarChart>
-                            </ResponsiveContainer>
-                        </div>
-                    </CardContent>
-                </Card>
-
-                {/* Gráfico de Orçamento por Status */}
-                <Card className="md:col-span-1">
-                    <CardHeader className="pb-2">
-                        <CardTitle className="text-lg font-semibold text-slate-700">Obras por Status</CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                        <div className="h-[350px] w-full relative">
-                            <ResponsiveContainer width="100%" height="100%">
-                                <PieChart>
-                                    <Pie
-                                        data={budgetMetrics.projectsByStatus}
-                                        cx="50%"
-                                        cy="45%"
-                                        innerRadius={80}
-                                        outerRadius={110}
-                                        paddingAngle={5}
-                                        dataKey="value"
-                                        label={({ value }) => value}
-                                    >
-                                        {budgetMetrics.projectsByStatus.map((entry, index) => (
-                                            <Cell key={`cell-${index}`} fill={STATUS_COLORS[entry.name] || '#94a3b8'} />
-                                        ))}
-                                    </Pie>
-                                    <RechartsTooltip 
-                                        formatter={(value: number) => value}
-                                        contentStyle={{ backgroundColor: '#fff', borderRadius: '8px', border: '1px solid #e2e8f0' }}
-                                    />
-                                    <Legend layout="horizontal" verticalAlign="bottom" align="center" formatter={(value, entry: any) => <span className="text-sm text-slate-600 ml-1">{budgetMetrics.projectsByStatus.find(i => i.name === value)?.displayName || value}</span>} />
-                                </PieChart>
-                            </ResponsiveContainer>
-                            <div className="absolute top-[45%] left-1/2 transform -translate-x-1/2 -translate-y-1/2 flex flex-col items-center justify-center bg-white/90 w-24 h-24 rounded-full shadow-sm border border-slate-100 pointer-events-none z-10">
-                                <span className="text-4xl font-bold text-slate-700">{projects?.length || 0}</span>
-                                <span className="text-sm text-slate-500 font-medium uppercase">Obras</span>
-                            </div>
-                        </div>
-                    </CardContent>
-                </Card>
-
-                {/* Tabela de Centros de Custo */}
-                <Card className="md:col-span-1 overflow-hidden flex flex-col">
-                    <CardHeader className="pb-2">
-                        <CardTitle className="text-lg font-semibold text-slate-700">Performance por Centro de Custo</CardTitle>
-                    </CardHeader>
-                    <CardContent className="flex-1 overflow-auto p-0">
-                        <Table>
-                            <TableHeader>
-                                <TableRow>
-                                    <TableHead className="text-base">Centro de Custo</TableHead>
-                                    <TableHead className="text-base text-right">Consumo</TableHead>
-                                    <TableHead className="text-base text-center">Status</TableHead>
-                                </TableRow>
-                            </TableHeader>
-                            <TableBody>
-                                {budgetMetrics.costCenters.map((cc) => (
-                                    <TableRow key={cc.name}>
-                                        <TableCell className="text-base font-medium">{cc.name}</TableCell>
-                                        <TableCell className="text-base text-right">{cc.pct.toFixed(0)}%</TableCell>
-                                        <TableCell className="text-center">
-                                            <div className={`w-3 h-3 rounded-full mx-auto ${cc.status === 'verde' ? 'bg-green-500' : cc.status === 'amarelo' ? 'bg-yellow-400' : 'bg-red-500'}`} title={cc.status} />
-                                        </TableCell>
-                                    </TableRow>
-                                ))}
-                            </TableBody>
-                        </Table>
-                    </CardContent>
-                </Card>
-            </div>
-        </div>
-      )}
 
       {/* Seção Imobilizado */}
       {viewMode === 'assets' && (
@@ -1162,9 +1075,9 @@ export default function Dashboard() {
 
         {isAssetsExpanded && (
         <>
-        <div className="grid md:grid-cols-3 gap-6">
-            <div className="md:col-span-2 space-y-6">
-                <div className="grid md:grid-cols-2 gap-6">
+        <div className="grid md:grid-cols-2 gap-6">
+            <div className="md:col-span-1 space-y-6">
+                <div className="grid grid-cols-1 gap-6">
                     <Card className="bg-gradient-to-br from-white to-slate-50 py-3 gap-1 shadow-sm">
                         <CardHeader className="pb-0">
                             <CardTitle className="text-base font-medium text-slate-500">Valor Total em Ativos</CardTitle>
@@ -1173,7 +1086,7 @@ export default function Dashboard() {
                             <div className="text-3xl font-bold text-slate-800">{formatCurrency(totalAssetsValue)}</div>
                             <div className="flex items-center gap-2 mt-1">
                                 <span className="text-sm px-2 py-1 bg-green-100 text-green-700 rounded-full font-medium flex items-center">
-                                    <ArrowUpRight className="w-3 h-3 mr-1" /> Ativos
+                                    <ArrowUpRight className="w-3 h-3 mr-1" /> {totalAssets} {totalAssets === 1 ? 'ativo' : 'ativos'}
                                 </span>
                             </div>
                         </CardContent>
@@ -1189,71 +1102,34 @@ export default function Dashboard() {
                         <CardContent>
                             <div className="flex justify-between items-end mb-2">
                                 <div>
-                                    <span className="text-3xl font-bold text-slate-700">{totalAssets}</span>
+                                    <span className="text-3xl font-bold text-slate-700">{scheduleStatusCounts.total}</span>
                                     <span className="text-sm text-muted-foreground ml-2">Total</span>
                                 </div>
                             </div>
                             <div className="space-y-3">
-                                <div className="flex justify-between text-base">
-                                    <span className="text-slate-600">Concluídos</span>
-                                    <span className="font-medium">
-                                        {assetsCompleted} <span className="text-muted-foreground">({totalAssets > 0 ? ((assetsCompleted/totalAssets)*100).toFixed(1) : 0}%)</span>
-                                    </span>
-                                </div>
-                                <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
-                                    <div className="bg-green-500 h-full" style={{ width: `${totalAssets > 0 ? (assetsCompleted/totalAssets)*100 : 0}%` }} />
-                                </div>
-                                <div className="flex justify-between text-base">
-                                    <span className="text-slate-600">Em Andamento</span>
-                                    <span className="font-medium">
-                                        {assetsInProgress} <span className="text-muted-foreground">({totalAssets > 0 ? ((assetsInProgress/totalAssets)*100).toFixed(1) : 0}%)</span>
-                                    </span>
-                                </div>
-                                <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
-                                    <div className="bg-yellow-500 h-full" style={{ width: `${totalAssets > 0 ? (assetsInProgress/totalAssets)*100 : 0}%` }} />
-                                </div>
+                                {ASSET_SCHEDULE_STATUS_CHART.map(({ status, label, color }) => {
+                                    const count = scheduleStatusCounts[status];
+                                    const percentage = scheduleStatusCounts.total > 0
+                                        ? (count / scheduleStatusCounts.total) * 100
+                                        : 0;
+                                    return (
+                                        <div key={status}>
+                                            <div className="flex justify-between text-base">
+                                                <span className="text-slate-600">{label}</span>
+                                                <span className="font-medium">
+                                                    {count} <span className="text-muted-foreground">({percentage.toFixed(1)}%)</span>
+                                                </span>
+                                            </div>
+                                            <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
+                                                <div className="h-full" style={{ width: `${percentage}%`, backgroundColor: color }} />
+                                            </div>
+                                        </div>
+                                    );
+                                })}
                             </div>
                         </CardContent>
                     </Card>
                 </div>
-
-                <Card>
-                    <CardHeader className="pb-2 flex flex-row items-center justify-between space-y-0">
-                        <CardTitle className="text-lg font-semibold text-slate-700">Depreciação Mensal ({new Date().getFullYear()})</CardTitle>
-                        <div className="bg-white/50 backdrop-blur-sm px-3 py-1 rounded text-right">
-                            <p className="text-base text-slate-500 font-medium uppercase">Total Anual</p>
-                            <p className="text-2xl font-bold text-slate-700 leading-none">
-                                {formatCurrency(monthlyDepreciationData.reduce((acc, item) => acc + item.value, 0))}
-                            </p>
-                        </div>
-                    </CardHeader>
-                    <CardContent>
-                        <div className="relative">
-                            <div className="h-[200px] w-full flex items-end justify-between gap-2 pt-4 pb-2">
-                            {monthlyDepreciationData.map((item) => {
-                                const maxValue = Math.max(...monthlyDepreciationData.map(d => d.value), 1);
-                                const heightPercentage = maxValue > 0 ? (item.value / maxValue) * 100 : 0;
-                                
-                                return (
-                                    <div key={item.name} className="flex flex-col items-center gap-2 w-full group h-full justify-end">
-                                        <div className="relative w-full bg-slate-50 rounded-t-sm flex items-end justify-center h-full">
-                                            <div 
-                                                className="w-full mx-1 bg-blue-500 hover:bg-blue-600 transition-all duration-500 rounded-t-sm relative group-hover:shadow-lg"
-                                                style={{ height: `${heightPercentage}%` }}
-                                            >
-                                                <div className="absolute bottom-full left-1/2 transform -translate-x-1/2 mb-1 text-base text-slate-600 font-medium whitespace-nowrap opacity-0 group-hover:opacity-100 sm:opacity-100 transition-opacity">
-                                                    {item.value > 0 && formatCurrency(item.value)}
-                                                </div>
-                                            </div>
-                                        </div>
-                                        <span className="text-base text-slate-500 font-medium uppercase">{item.name}</span>
-                                    </div>
-                                );
-                            })}
-                        </div>
-                        </div>
-                    </CardContent>
-                </Card>
             </div>
 
             <div className="md:col-span-1">
@@ -1266,11 +1142,21 @@ export default function Dashboard() {
                         <ResponsiveContainer width="100%" height="100%">
                             <RadarChart cx="50%" cy="50%" outerRadius="80%" data={assetClassesData.slice(0, 6)}>
                                 <PolarGrid stroke="#cbd5e1" />
-                                <PolarAngleAxis dataKey="name" tick={{ fill: '#475569', fontSize: 16, fontWeight: 500 }} tickFormatter={(val) => val.toLowerCase() === 'imobilizado em andamento' ? 'Andamento' : val.split(' ')[0]} />
+                                <PolarAngleAxis
+                                    dataKey="name"
+                                    tick={{ fill: '#475569', fontSize: 13, fontWeight: 500 }}
+                                    tickFormatter={(val, index) => {
+                                        const label = val.toLowerCase() === 'imobilizado em andamento' ? 'Andamento' : val.split(' ')[0];
+                                        return `${label} (${assetClassesData[index]?.count ?? 0})`;
+                                    }}
+                                />
                                 <PolarRadiusAxis angle={30} domain={[0, 'auto']} tick={{ fill: '#64748b', fontSize: 12 }} tickFormatter={(value) => new Intl.NumberFormat('pt-BR', { notation: "compact" }).format(value)} />
                                 <Radar name="Custo" dataKey="cost" stroke="#09c357" fill="#09c357" fillOpacity={0.7} />
                                 <RechartsTooltip 
-                                    formatter={(value: number) => formatCurrency(value)}
+                                    formatter={(value: number, _name: string, item: any) => [
+                                        formatCurrency(value),
+                                        `Custo - ${item.payload.count} ${item.payload.count === 1 ? 'ativo' : 'ativos'}`
+                                    ]}
                                     contentStyle={{ backgroundColor: '#fff', borderRadius: '8px', border: '1px solid #e2e8f0', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }}
                                     itemStyle={{ color: '#ea580c', fontWeight: 600 }}
                                 />
@@ -1284,164 +1170,7 @@ export default function Dashboard() {
         </>
         )}
 
-        {/* Seção de Tabelas */}
-        <div className="space-y-6">
-            <div 
-                className="flex items-center gap-2 cursor-pointer select-none" 
-                onClick={() => setIsTablesExpanded(!isTablesExpanded)}
-            >
-                {isTablesExpanded ? <ChevronDown className="h-6 w-6 text-slate-600" /> : <ChevronRight className="h-6 w-6 text-slate-600" />}
-                <div className="flex items-center gap-2">
-                    <div className="p-2 bg-teal-100 rounded-lg">
-                        <FileText className="w-6 h-6 text-teal-600" />
-                    </div>
-                    <h2 className="text-xl font-semibold text-slate-700">Relatórios Detalhados</h2>
-                </div>
-            </div>
-            {isTablesExpanded && (
-            <div className="space-y-6 animate-in fade-in slide-in-from-top-4 duration-300">
-        <Card>
-            <CardHeader className="pb-2">
-                <CardTitle className="text-lg font-semibold text-slate-700">Análise por Classe Contábil</CardTitle>
-            </CardHeader>
-            <CardContent>
-                <div className="rounded-md border">
-                    <Table className="text-base">
-                        <TableHeader>
-                            <TableRow>
-                                <TableHead className="text-base">Classe do Ativo</TableHead>
-                                <TableHead className="text-center text-base">Qtd</TableHead>
-                                <TableHead className="text-right text-base">Valor de Custo</TableHead>
-                                <TableHead className="text-right text-base">Depreciação Acum.</TableHead>
-                                <TableHead className="text-right text-base">Valor Residual</TableHead>
-                                <TableHead className="w-[200px] text-base">Composição (Deprec. vs Residual)</TableHead>
-                            </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                            {assetClassesData.map((item) => (
-                                <TableRow key={item.name}>
-                                    <TableCell className="font-medium">{item.name}</TableCell>
-                                    <TableCell className="text-center">{item.count}</TableCell>
-                                    <TableCell className="text-right font-medium">{formatCurrency(item.cost)}</TableCell>
-                                    <TableCell className="text-right text-red-600">
-                                        {formatCurrency(item.depreciation)}
-                                    </TableCell>
-                                    <TableCell className="text-right text-green-600 font-bold">
-                                        {formatCurrency(item.residual)}
-                                    </TableCell>
-                                    <TableCell>
-                                        <div className="flex flex-col gap-1">
-                                            <div className="flex h-2 w-full rounded-full overflow-hidden bg-slate-100">
-                                                <div 
-                                                    className="bg-red-400" 
-                                                    style={{ width: `${item.cost > 0 ? (item.depreciation / item.cost) * 100 : 0}%` }} 
-                                                    title={`Depreciação: ${((item.depreciation / item.cost) * 100).toFixed(1)}%`}
-                                                />
-                                                <div 
-                                                    className="bg-green-500" 
-                                                    style={{ width: `${item.cost > 0 ? (item.residual / item.cost) * 100 : 0}%` }} 
-                                                    title={`Residual: ${((item.residual / item.cost) * 100).toFixed(1)}%`}
-                                                />
-                                            </div>
-                                        </div>
-                                    </TableCell>
-                                </TableRow>
-                            ))}
-                            {assetClassesData.length === 0 && (
-                                <TableRow>
-                                    <TableCell colSpan={6} className="text-center py-6 text-muted-foreground">
-                                        Nenhum dado de classe disponível.
-                                    </TableCell>
-                                </TableRow>
-                            )}
-                        </TableBody>
-                        {assetClassesTotals && (
-                            <tfoot className="bg-slate-50 font-bold border-t-2 border-slate-200">
-                                <TableRow>
-                                    <TableCell>TOTAL GERAL</TableCell>
-                                    <TableCell className="text-center">{assetClassesTotals.count}</TableCell>
-                                    <TableCell className="text-right">{formatCurrency(assetClassesTotals.cost)}</TableCell>
-                                    <TableCell className="text-right text-red-600">{formatCurrency(assetClassesTotals.depreciation)}</TableCell>
-                                    <TableCell className="text-right text-green-600">{formatCurrency(assetClassesTotals.residual)}</TableCell>
-                                    <TableCell></TableCell>
-                                </TableRow>
-                            </tfoot>
-                        )}
-                    </Table>
-                </div>
-            </CardContent>
-        </Card>
-
-        {/* Quadro de Movimentação */}
-        <Card>
-            <CardHeader className="pb-2">
-                <CardTitle className="text-lg font-semibold text-slate-700">Quadro de Movimentação do Imobilizado (YTD)</CardTitle>
-            </CardHeader>
-            <CardContent>
-                <div className="rounded-md border overflow-x-auto">
-                    <Table className="text-base">
-                        <TableHeader>
-                            <TableRow>
-                                <TableHead className="text-base">Classe</TableHead>
-                                <TableHead className="text-right text-base">Saldo Inicial (Custo)</TableHead>
-                                <TableHead className="text-right text-base">Adições</TableHead>
-                                <TableHead className="text-right text-base">Transf.</TableHead>
-                                <TableHead className="text-right text-base">Baixas</TableHead>
-                                <TableHead className="text-right text-base">Saldo Final (Custo)</TableHead>
-                                <TableHead className="text-right text-base">Deprec. Acum. Inicial</TableHead>
-                                <TableHead className="text-right text-base">Deprec. Período</TableHead>
-                                <TableHead className="text-right text-base">Deprec. Acum. Final</TableHead>
-                                <TableHead className="text-right text-base">Valor Líquido</TableHead>
-                            </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                            {assetMovementData.map((item) => (
-                                <TableRow key={item.name}>
-                                    <TableCell className="font-medium whitespace-nowrap">{item.name}</TableCell>
-                                    <TableCell className="text-right">{formatCurrency(item.initialCost)}</TableCell>
-                                    <TableCell className="text-right text-blue-600">+{formatCurrency(item.additions)}</TableCell>
-                                    <TableCell className="text-right text-orange-600">{item.transfers !== 0 ? formatCurrency(item.transfers) : '-'}</TableCell>
-                                    <TableCell className="text-right text-red-600">{item.writeOffs > 0 ? `-${formatCurrency(item.writeOffs)}` : '-'}</TableCell>
-                                    <TableCell className="text-right font-medium">{formatCurrency(item.finalCost)}</TableCell>
-                                    <TableCell className="text-right text-slate-500">{formatCurrency(item.initialDepreciation)}</TableCell>
-                                    <TableCell className="text-right text-red-500">-{formatCurrency(item.periodDepreciation)}</TableCell>
-                                    <TableCell className="text-right text-slate-500">{formatCurrency(item.finalDepreciation)}</TableCell>
-                                    <TableCell className="text-right font-bold text-slate-800">{formatCurrency(item.netValue)}</TableCell>
-                                </TableRow>
-                            ))}
-                            {assetMovementData.length === 0 && (
-                                <TableRow>
-                                    <TableCell colSpan={10} className="text-center py-6 text-muted-foreground">
-                                        Nenhum dado de movimentação disponível.
-                                    </TableCell>
-                                </TableRow>
-                            )}
-                        </TableBody>
-                        {assetMovementTotals && (
-                            <tfoot className="bg-slate-50 font-bold border-t-2 border-slate-200">
-                                <TableRow>
-                                    <TableCell>TOTAL GERAL</TableCell>
-                                    <TableCell className="text-right">{formatCurrency(assetMovementTotals.initialCost)}</TableCell>
-                                    <TableCell className="text-right text-blue-600">+{formatCurrency(assetMovementTotals.additions)}</TableCell>
-                                    <TableCell className="text-right text-orange-600">{formatCurrency(assetMovementTotals.transfers)}</TableCell>
-                                    <TableCell className="text-right text-red-600">-{formatCurrency(assetMovementTotals.writeOffs)}</TableCell>
-                                    <TableCell className="text-right">{formatCurrency(assetMovementTotals.finalCost)}</TableCell>
-                                    <TableCell className="text-right text-slate-500">{formatCurrency(assetMovementTotals.initialDepreciation)}</TableCell>
-                                    <TableCell className="text-right text-red-500">-{formatCurrency(assetMovementTotals.periodDepreciation)}</TableCell>
-                                    <TableCell className="text-right text-slate-500">{formatCurrency(assetMovementTotals.finalDepreciation)}</TableCell>
-                                    <TableCell className="text-right text-slate-800">{formatCurrency(assetMovementTotals.netValue)}</TableCell>
-                                </TableRow>
-                            </tfoot>
-                        )}
-                    </Table>
-                </div>
-            </CardContent>
-        </Card>
-            </div>
-            )}
-        </div>
-
-        {/* Seção de Movimentações e Performance */}
+        {/* Seção de Movimentações e Desempenho */}
         <div className="space-y-6">
             <div 
                 className="flex items-center gap-2 cursor-pointer select-none"
@@ -1452,7 +1181,7 @@ export default function Dashboard() {
                     <div className="p-2 bg-indigo-100 rounded-lg">
                         <ArrowRightLeft className="w-6 h-6 text-indigo-600" />
                     </div>
-                    <h2 className="text-xl font-semibold text-slate-700">Análise de Movimentações e Performance</h2>
+                    <h2 className="text-xl font-semibold text-slate-700">Análise de Movimentações e Desempenho</h2>
                 </div>
             </div>
 
@@ -1479,58 +1208,117 @@ export default function Dashboard() {
 
                 <div className="grid md:grid-cols-2 gap-6">
                     <Card>
-                        <CardHeader><CardTitle className="text-lg font-semibold text-slate-700">Movimentação de Ativos por Centro de Custo (Quantidade)</CardTitle></CardHeader>
+                        <CardHeader className="flex flex-col items-start gap-3 pb-2">
+                            <CardTitle className="text-lg font-semibold text-slate-700">Movimentação de Ativos por Dia (Quantidade)</CardTitle>
+                            <div className="flex w-full flex-col gap-2">
+                                <div className="flex items-center justify-between gap-2">
+                                    <span id="daily-movement-period-label" className="text-sm text-slate-500">Período</span>
+                                    <Select
+                                        value={dailyMovementPeriod}
+                                        onValueChange={(value) => {
+                                            if (
+                                                value === 'all'
+                                                || value === 'today'
+                                                || value === 'last_7_days'
+                                                || value === 'last_30_days'
+                                                || value === 'current_month'
+                                                || value === 'current_year'
+                                                || value === 'custom'
+                                            ) {
+                                                setDailyMovementPeriod(value);
+                                            }
+                                        }}
+                                    >
+                                        <SelectTrigger aria-labelledby="daily-movement-period-label" className="w-[190px]">
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            {MOVEMENT_PERIOD_OPTIONS.map(option => (
+                                                <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
+                                </div>
+                                {dailyMovementPeriod === 'custom' && (
+                                    <div className="grid grid-cols-2 gap-2">
+                                        <div className="space-y-1">
+                                            <label htmlFor="daily-movement-start" className="text-xs text-slate-500">De</label>
+                                            <Input
+                                                id="daily-movement-start"
+                                                type="date"
+                                                value={customMovementStart}
+                                                max={customMovementEnd || undefined}
+                                                onChange={(event) => {
+                                                    const value = event.target.value;
+                                                    setCustomMovementStart(value);
+                                                    if (value && customMovementEnd && value > customMovementEnd) {
+                                                        setCustomMovementEnd(value);
+                                                    }
+                                                }}
+                                            />
+                                        </div>
+                                        <div className="space-y-1">
+                                            <label htmlFor="daily-movement-end" className="text-xs text-slate-500">Até</label>
+                                            <Input
+                                                id="daily-movement-end"
+                                                type="date"
+                                                value={customMovementEnd}
+                                                min={customMovementStart || undefined}
+                                                onChange={(event) => {
+                                                    const value = event.target.value;
+                                                    setCustomMovementEnd(value);
+                                                    if (value && customMovementStart && value < customMovementStart) {
+                                                        setCustomMovementStart(value);
+                                                    }
+                                                }}
+                                            />
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                        </CardHeader>
                         <CardContent>
                             <div className="h-[350px] w-full">
                                 <ResponsiveContainer width="100%" height="100%">
                                     <LineChart 
-                                        data={movementAnalysis.performanceData} 
-                                        margin={{ top: 30, right: 30, left: 20, bottom: 90 }}
+                                        data={filteredDailyMovementData}
+                                        margin={{ top: 20, right: 25, left: 0, bottom: 55 }}
                                         onClick={(e) => {
-                                            if (e && e.activePayload && e.activePayload.length > 0) {
-                                                setDepreciationModalData(e.activePayload[0].payload);
+                                            const selectedDay = e?.activePayload?.[0]?.payload;
+                                            if (selectedDay?.movementCount > 0) {
+                                                setDepreciationModalData(selectedDay);
                                             }
                                         }}
                                     >
                                         <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
-                                        <XAxis 
-                                            dataKey="name" 
-                                            angle={-45} 
-                                            textAnchor="end" 
-                                            interval={0} 
-                                            tick={{ fill: '#64748b', fontSize: 11 }} 
-                                            height={100} 
+                                        <XAxis
+                                            dataKey="name"
+                                            angle={-45}
+                                            textAnchor="end"
+                                            interval="preserveStartEnd"
+                                            tick={{ fill: '#64748b', fontSize: 10 }}
+                                            height={70}
                                         />
-                                        <YAxis tick={{ fontSize: 10, fill: '#64748b' }} allowDecimals={false} />
+                                        <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 10, fill: '#64748b' }} allowDecimals={false} />
                                         <RechartsTooltip formatter={(val: number) => `${val} movimentações`} />
-                                        <Legend wrapperStyle={{ fontSize: 12, paddingTop: 10 }} />
-                                        <Line 
-                                            type="monotone" 
-                                            dataKey="inCount" 
-                                            name="Entradas" 
-                                            stroke="#22c55e" 
-                                            strokeWidth={2} 
-                                            dot={{ r: 4, fill: "#22c55e", cursor: 'pointer' }}
-                                            activeDot={{ r: 6 }}
+                                        <Line
+                                            type="monotone"
+                                            dataKey="movementCount"
+                                            name="Movimentações"
+                                            stroke="#6366f1"
+                                            strokeWidth={3}
+                                            dot={{ r: 3, fill: '#6366f1', strokeWidth: 0 }}
+                                            activeDot={{ r: 6, cursor: 'pointer' }}
                                         >
-                                            <LabelList dataKey="inCount" position="top" offset={10} formatter={(val: number) => val > 0 ? val : ''} style={{ fontSize: 11, fontWeight: 600, fill: '#166534' }} />
-                                        </Line>
-                                        <Line 
-                                            type="monotone" 
-                                            dataKey="outCount" 
-                                            name="Saídas/Baixas" 
-                                            stroke="#ef4444" 
-                                            strokeWidth={2} 
-                                            dot={{ r: 4, fill: "#ef4444", cursor: 'pointer' }}
-                                            activeDot={{ r: 6 }}
-                                        >
-                                            <LabelList dataKey="outCount" position="bottom" offset={10} formatter={(val: number) => val > 0 ? val : ''} style={{ fontSize: 11, fontWeight: 600, fill: '#991b1b' }} />
+                                            <LabelList dataKey="movementCount" position="top" offset={8} formatter={(val: number) => val > 0 ? val : ''} style={{ fontSize: 11, fontWeight: 600, fill: '#4338ca' }} />
                                         </Line>
                                     </LineChart>
                                 </ResponsiveContainer>
                             </div>
                             <p className="text-[10px] text-muted-foreground mt-4 italic text-center">
-                                * Mostra a quantidade de ativos que entraram e saíram de cada centro de custo.
+                                {dailyMovementPeriod === 'custom' && !customMovementStart && !customMovementEnd
+                                    ? '* Selecione uma data inicial e/ou final para aplicar o período.'
+                                    : '* Quantidade de movimentações não rejeitadas por dia no período selecionado.'}
                             </p>
                         </CardContent>
                     </Card>
@@ -1651,7 +1439,7 @@ export default function Dashboard() {
         <DialogContent className="max-w-4xl">
           <DialogHeader>
             <DialogTitle>Análise de Movimentação - {depreciationModalData?.name}</DialogTitle>
-            <DialogDescription>Detalhes de depreciação e valores para os ativos movimentados neste centro de custo.</DialogDescription>
+            <DialogDescription>Detalhes de depreciação e valores para os ativos movimentados nesta data.</DialogDescription>
           </DialogHeader>
           {depreciationModalData && (
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mt-4">
@@ -1755,80 +1543,6 @@ export default function Dashboard() {
         </DialogContent>
       </Dialog>
 
-        {/* Seção de Dados de Inventário */}
-        <div className="space-y-6">
-            <div 
-                className="flex items-center gap-2 cursor-pointer select-none"
-                onClick={() => setIsInventoryDataExpanded(!isInventoryDataExpanded)}
-            >
-                {isInventoryDataExpanded ? <ChevronDown className="h-6 w-6 text-slate-600" /> : <ChevronRight className="h-6 w-6 text-slate-600" />}
-                <div className="flex items-center gap-2">
-                    <div className="p-2 bg-blue-100 rounded-lg">
-                        <ClipboardList className="w-6 h-6 text-blue-600" />
-                    </div>
-                    <h2 className="text-xl font-semibold text-slate-700">Dados de Inventário</h2>
-                </div>
-            </div>
-            
-            {isInventoryDataExpanded && (
-            <div className="grid md:grid-cols-4 gap-4 animate-in fade-in slide-in-from-top-4 duration-300">
-                <Card className="border-l-4 border-l-blue-500 shadow-sm py-3 gap-1">
-                    <CardHeader className="pb-0">
-                        <CardTitle className="text-base font-medium text-slate-500 flex justify-between">
-                            Total Agendamentos
-                            <Calendar className="h-4 w-4 text-blue-500" />
-                        </CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                        <div className="text-3xl font-bold text-slate-800">{totalSchedules}</div>
-                        <p className="text-sm text-muted-foreground mt-1">Ciclos registrados</p>
-                    </CardContent>
-                </Card>
-                <Card className="border-l-4 border-l-green-500 shadow-sm py-3 gap-1">
-                    <CardHeader className="pb-0">
-                        <CardTitle className="text-base font-medium text-slate-500 flex justify-between">
-                            Concluídos
-                            <CheckCircle2 className="h-4 w-4 text-green-500" />
-                        </CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                        <div className="text-3xl font-bold text-slate-800">{completedSchedules}</div>
-                        <div className="flex items-center gap-2 mt-1">
-                            <div className="h-2 w-full bg-slate-100 rounded-full overflow-hidden">
-                                <div className="h-full bg-green-500" style={{ width: `${inventoryCompletionRate}%` }} />
-                            </div>
-                            <span className="text-sm font-bold text-green-600">{inventoryCompletionRate.toFixed(0)}%</span>
-                        </div>
-                    </CardContent>
-                </Card>
-                <Card className="border-l-4 border-l-orange-500 shadow-sm py-3 gap-1">
-                    <CardHeader className="pb-0">
-                        <CardTitle className="text-base font-medium text-slate-500 flex justify-between">
-                            Pendentes
-                            <Clock className="h-4 w-4 text-orange-500" />
-                        </CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                        <div className="text-3xl font-bold text-slate-800">{pendingSchedules}</div>
-                        <p className="text-sm text-muted-foreground mt-1">Aguardando execução</p>
-                    </CardContent>
-                </Card>
-                <Card className="border-l-4 border-l-purple-500 shadow-sm py-3 gap-1">
-                    <CardHeader className="pb-0">
-                        <CardTitle className="text-base font-medium text-slate-500 flex justify-between">
-                            Em Aprovação
-                            <Activity className="h-4 w-4 text-purple-500" />
-                        </CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                        <div className="text-3xl font-bold text-slate-800">{waitingApprovalSchedules}</div>
-                        <p className="text-sm text-muted-foreground mt-1">Aguardando validação</p>
-                    </CardContent>
-                </Card>
-            </div>
-            )}
-        </div>
-
         {/* Seção de Análise de Cronograma e Agendamentos */}
         <div className="space-y-6">
             <div 
@@ -1849,8 +1563,30 @@ export default function Dashboard() {
                 <div className="grid md:grid-cols-2 gap-6">
                 {/* Gráfico de Agendamentos por Mês */}
                 <Card>
-                    <CardHeader className="pb-2">
+                    <CardHeader className="flex flex-col items-start gap-3 pb-2 xl:flex-row xl:items-center xl:justify-between">
                         <CardTitle className="text-lg font-semibold text-slate-700">Agendamentos por Mês ({new Date().getFullYear()})</CardTitle>
+                        <div className="flex w-full items-center justify-between gap-2 xl:w-auto">
+                            <span id="schedule-status-filter-label" className="text-sm text-slate-500">Status</span>
+                            <Select
+                                value={scheduleStatusFilter}
+                                onValueChange={(value) => {
+                                    if (value === 'all') setScheduleStatusFilter(value);
+                                    else if (value === 'pending' || value === 'completed' || value === 'waiting_approval') {
+                                        setScheduleStatusFilter(value);
+                                    }
+                                }}
+                            >
+                                <SelectTrigger aria-labelledby="schedule-status-filter-label" className="w-[160px]">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="all">Todos</SelectItem>
+                                    <SelectItem value="pending">Pendente</SelectItem>
+                                    <SelectItem value="completed">Concluído</SelectItem>
+                                    <SelectItem value="waiting_approval">Em Aprovação</SelectItem>
+                                </SelectContent>
+                            </Select>
+                        </div>
                     </CardHeader>
                     <CardContent>
                         <div className="h-[300px] w-full">
@@ -1865,7 +1601,21 @@ export default function Dashboard() {
                                                 const d = parseDate(s.date);
                                                 return d.getFullYear() === currentYear && d.getMonth() === monthIndex;
                                             }).length;
-                                            return { name: monthName.charAt(0).toUpperCase() + monthName.slice(1), value: count, monthIndex };
+                                            const pendingCount = schedules.filter(s => {
+                                                const d = parseDate(s.date);
+                                                return d.getFullYear() === currentYear
+                                                    && d.getMonth() === monthIndex
+                                                    && s.status === 'pending';
+                                            }).length;
+                                            const filteredCount = scheduleStatusFilter === 'all'
+                                                ? count
+                                                : schedules.filter(s => {
+                                                    const d = parseDate(s.date);
+                                                    return d.getFullYear() === currentYear
+                                                        && d.getMonth() === monthIndex
+                                                        && s.status === scheduleStatusFilter;
+                                                }).length;
+                                            return { name: monthName.charAt(0).toUpperCase() + monthName.slice(1), value: count, pending: pendingCount, filtered: filteredCount, monthIndex };
                                         });
                                     })()}
                                     margin={{ top: 20, right: 30, left: 0, bottom: 5 }}
@@ -1873,10 +1623,12 @@ export default function Dashboard() {
                                     <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
                                     <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontSize: 12 }} />
                                     <YAxis axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontSize: 12 }} allowDecimals={false} />
+                                    <Legend wrapperStyle={{ fontSize: 12, paddingTop: 10 }} />
                                     <RechartsTooltip 
                                         cursor={{ fill: '#f1f5f9' }}
                                         contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }}
                                     />
+                                    {scheduleStatusFilter === 'all' && (
                                     <Bar 
                                         dataKey="value" 
                                         name="Agendamentos" 
@@ -1894,6 +1646,48 @@ export default function Dashboard() {
                                     >
                                         <LabelList dataKey="value" position="top" style={{ fill: '#64748b', fontSize: 12 }} formatter={(val: number) => val > 0 ? val : ''} />
                                     </Bar>
+                                    )}
+                                    {scheduleStatusFilter === 'all' ? (
+                                    <Bar
+                                        dataKey="pending"
+                                        name="Agendamentos Pendentes"
+                                        fill="#f97316"
+                                        radius={[4, 4, 0, 0]}
+                                        cursor="pointer"
+                                        onClick={(data) => {
+                                            const currentYear = new Date().getFullYear();
+                                            const pendingMonthSchedules = schedules.filter(s => {
+                                                const d = parseDate(s.date);
+                                                return d.getFullYear() === currentYear
+                                                    && d.getMonth() === data.monthIndex
+                                                    && s.status === 'pending';
+                                            });
+                                            setSelectedMonthDrilldown({ monthIndex: data.monthIndex, year: currentYear, schedules: pendingMonthSchedules });
+                                        }}
+                                    >
+                                        <LabelList dataKey="pending" position="top" style={{ fill: '#64748b', fontSize: 12 }} formatter={(val: number) => val > 0 ? val : ''} />
+                                    </Bar>
+                                    ) : (
+                                    <Bar
+                                        dataKey="filtered"
+                                        name={SCHEDULE_STATUS_LABELS[scheduleStatusFilter]}
+                                        fill={scheduleStatusFilter === 'pending' ? '#f97316' : scheduleStatusFilter === 'completed' ? '#22c55e' : '#a855f7'}
+                                        radius={[4, 4, 0, 0]}
+                                        cursor="pointer"
+                                        onClick={(data) => {
+                                            const currentYear = new Date().getFullYear();
+                                            const monthSchedules = schedules.filter(s => {
+                                                const d = parseDate(s.date);
+                                                return d.getFullYear() === currentYear
+                                                    && d.getMonth() === data.monthIndex
+                                                    && s.status === scheduleStatusFilter;
+                                            });
+                                            setSelectedMonthDrilldown({ monthIndex: data.monthIndex, year: currentYear, schedules: monthSchedules });
+                                        }}
+                                    >
+                                        <LabelList dataKey="filtered" position="top" style={{ fill: '#64748b', fontSize: 12 }} formatter={(val: number) => val > 0 ? val : ''} />
+                                    </Bar>
+                                    )}
                                 </BarChart>
                             </ResponsiveContainer>
                         </div>
@@ -2014,14 +1808,14 @@ export default function Dashboard() {
             )}
         </div>
 
-        {/* Modal de Detalhes dos Ativos em Andamento */}
+        {/* Modal de ativos vinculados a agendamentos de inventário */}
         {showAssetsModal && (
             <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4 animate-in fade-in duration-200">
-                <div className="bg-white rounded-lg shadow-xl w-full max-w-4xl max-h-[80vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
+                <div className="bg-white rounded-lg shadow-xl w-full max-w-6xl max-h-[80vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
                     <div className="p-4 border-b flex items-center justify-between bg-slate-50">
                         <h3 className="text-lg font-semibold text-slate-700 flex items-center gap-2">
                             <Activity className="w-5 h-5 text-yellow-600" />
-                            Ativos em Andamento
+                            Ativos por Agendamento e Inventário
                         </h3>
                         <Button variant="ghost" size="sm" onClick={() => setShowAssetsModal(false)} className="h-8 w-8 p-0 rounded-full">
                             <X className="w-5 h-5 text-slate-500" />
@@ -2034,38 +1828,51 @@ export default function Dashboard() {
                                     <TableHead>Nome do Ativo</TableHead>
                                     <TableHead>Obra</TableHead>
                                     <TableHead>Classe</TableHead>
-                                    <TableHead>Início</TableHead>
+                                    <TableHead>Data do Agendamento</TableHead>
+                                    <TableHead>Status do Agendamento</TableHead>
+                                    <TableHead>Status do Inventário</TableHead>
                                     <TableHead className="text-right">Valor Atual (Custo)</TableHead>
                                 </TableRow>
                             </TableHeader>
                             <TableBody>
-                                {assets.filter(a => a.status !== 'concluido').map((asset) => {
+                                {scheduledAssetRows.map(({ asset, schedule, result }) => {
                                     const assetExpenses = expenses.filter(e => String(e.assetId) === String(asset.id));
                                     const currentCost = assetExpenses.reduce((sum, curr) => sum + Number(curr.amount), Number(asset.value || 0));
-                                    
-                                    let projectName = '-';
-                                    if (asset.projectId) {
-                                        const p = projects.find(p => String(p.id) === String(asset.projectId));
-                                        if (p) projectName = p.name;
-                                    } else if (assetExpenses.length > 0) {
-                                        const p = projects.find(p => String(p.id) === String(assetExpenses[0].projectId));
-                                        if (p) projectName = p.name;
-                                    }
+                                    const projectName = asset.projectId
+                                        ? getProjectName(asset.projectId)
+                                        : assetExpenses.length > 0 ? getProjectName(assetExpenses[0].projectId) : '-';
+                                    const scheduleStatus = ASSET_SCHEDULE_STATUS_CHART.find(item => item.status === schedule.status);
+                                    const inventoryStatus = result?.verified === true
+                                        ? 'Verificado'
+                                        : result?.verified === false
+                                            ? 'Não verificado'
+                                            : schedule.status === 'pending' ? 'Aguardando execução' : 'Sem resultado';
 
                                     return (
-                                        <TableRow key={asset.id}>
+                                        <TableRow key={`${schedule.id}-${asset.id}`}>
                                             <TableCell className="font-medium">{asset.name}</TableCell>
                                             <TableCell className="text-slate-600">{projectName}</TableCell>
                                             <TableCell>{asset.assetClass || '-'}</TableCell>
-                                            <TableCell>{asset.startDate ? new Date(asset.startDate).toLocaleDateString('pt-BR') : '-'}</TableCell>
+                                            <TableCell>{parseDate(schedule.date).toLocaleDateString('pt-BR')}</TableCell>
+                                            <TableCell>
+                                                <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                                                    schedule.status === 'pending' ? 'bg-blue-100 text-blue-800' :
+                                                    schedule.status === 'completed' ? 'bg-green-100 text-green-800' :
+                                                    schedule.status === 'waiting_approval' ? 'bg-orange-100 text-orange-800' :
+                                                    'bg-slate-100 text-slate-700'
+                                                }`}>
+                                                    {scheduleStatus?.label || schedule.status || 'Sem status'}
+                                                </span>
+                                            </TableCell>
+                                            <TableCell>{inventoryStatus}</TableCell>
                                             <TableCell className="text-right font-semibold text-slate-700">{formatCurrency(currentCost)}</TableCell>
                                         </TableRow>
                                     );
                                 })}
-                                {assets.filter(a => a.status !== 'concluido').length === 0 && (
+                                {scheduledAssetRows.length === 0 && (
                                     <TableRow>
-                                        <TableCell colSpan={5} className="text-center py-8 text-muted-foreground">
-                                            Nenhum ativo em andamento no momento.
+                                        <TableCell colSpan={7} className="text-center py-8 text-muted-foreground">
+                                            Nenhum ativo vinculado a agendamentos de inventário.
                                         </TableCell>
                                     </TableRow>
                                 )}
@@ -2124,7 +1931,10 @@ export default function Dashboard() {
                                         <TableCell>{asset.tagNumber || '-'}</TableCell>
                                         <TableCell>
                                             {(() => {
-                                                const schedule = selectedDayDrilldown?.schedules.find(s => s.assetIds.includes(asset.id));
+                                                const schedule = selectedDayDrilldown?.schedules.find(s =>
+                                                    s.status === selectedStatusDrilldown.scheduleStatus
+                                                    && getScheduleAssetIds(s).includes(String(asset.id))
+                                                );
                                                 if (!schedule) return '-';
                                                 return schedule.userIds.map((uid: string) => users.find(u => u.id === uid)?.name).filter(Boolean).join(', ');
                                             })()}
@@ -2141,19 +1951,15 @@ export default function Dashboard() {
                         <ResponsiveContainer width="100%" height="100%">
                         <BarChart
                             data={(() => {
-                                const assetIds = selectedDayDrilldown.schedules.flatMap(s => s.assetIds);
-                                const dayAssets = assets.filter(a => assetIds.includes(a.id));
-                                const statusCounts: Record<string, number> = {};
-                                dayAssets.forEach(a => {
-                                    const status = a.status || 'sem_status';
-                                    statusCounts[status] = (statusCounts[status] || 0) + 1;
+                                return ASSET_SCHEDULE_STATUS_CHART.map(({ status, label, color }) => {
+                                    const scheduledAssetIds = new Set(
+                                        selectedDayDrilldown.schedules
+                                            .filter(schedule => schedule.status === status)
+                                            .flatMap(schedule => getScheduleAssetIds(schedule))
+                                    );
+                                    const statusAssets = assets.filter(asset => scheduledAssetIds.has(String(asset.id)));
+                                    return { status, displayName: label, value: statusAssets.length, fill: color };
                                 });
-                                return Object.entries(statusCounts).map(([status, count]) => ({
-                                    name: status,
-                                    displayName: status.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase()),
-                                    value: count,
-                                    fill: STATUS_COLORS[status] || '#94a3b8'
-                                })).sort((a, b) => b.value - a.value);
                             })()}
                             layout="vertical"
                             margin={{ top: 5, right: 30, left: 100, bottom: 5 }}
@@ -2168,14 +1974,23 @@ export default function Dashboard() {
                                 radius={[0, 4, 4, 0]}
                                 cursor="pointer"
                                 onClick={(data) => {
-                                    const assetIds = selectedDayDrilldown.schedules.flatMap(s => s.assetIds);
-                                    const dayAssets = assets.filter(a => assetIds.includes(a.id));
-                                    const statusAssets = dayAssets.filter(a => (a.status || 'sem_status') === data.name);
-                                    setSelectedStatusDrilldown({ status: data.name, assets: statusAssets });
+                                    const scheduledAssetIds = new Set(
+                                        selectedDayDrilldown.schedules
+                                            .filter(schedule => schedule.status === data.status)
+                                            .flatMap(schedule => getScheduleAssetIds(schedule))
+                                    );
+                                    const statusAssets = assets.filter(asset => scheduledAssetIds.has(String(asset.id)));
+                                    setSelectedStatusDrilldown({
+                                        status: data.displayName,
+                                        scheduleStatus: data.status,
+                                        assets: statusAssets
+                                    });
                                 }}
                             >
                                 <LabelList dataKey="value" position="right" style={{ fill: '#64748b', fontSize: 12 }} />
-                                <Cell fill={(entry: any) => entry.fill} /> 
+                                {ASSET_SCHEDULE_STATUS_CHART.map(({ status, color }) => (
+                                    <Cell key={status} fill={color} />
+                                ))}
                             </Bar>
                         </BarChart>
                         </ResponsiveContainer>

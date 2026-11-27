@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { db, storage } from "@/lib/firebase";
-import { collection, onSnapshot, query, where, addDoc, updateDoc, deleteDoc, doc } from "firebase/firestore";
+import { collection, onSnapshot, query, where, addDoc, updateDoc, deleteDoc, doc, limit } from "firebase/firestore";
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -16,7 +16,7 @@ export default function ExpensesPage() {
   const [projects, setProjects] = useState<any[]>([]);
 
   useEffect(() => {
-    const unsubscribe = onSnapshot(collection(db, "projects"), (snapshot) => {
+    const unsubscribe = onSnapshot(query(collection(db, "projects"), limit(50)), (snapshot) => {
       const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
       setProjects(data);
     });
@@ -30,7 +30,7 @@ export default function ExpensesPage() {
   useEffect(() => {
     if (selectedProjectId) {
       setIsLoading(true);
-      const q = query(collection(db, "expenses"), where("projectId", "==", String(selectedProjectId)));
+      const q = query(collection(db, "expenses"), where("projectId", "==", String(selectedProjectId)), limit(50));
       const unsubscribe = onSnapshot(q, (snapshot) => {
         const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
         setExpenses(data);
@@ -70,7 +70,7 @@ export default function ExpensesPage() {
   useEffect(() => {
     if (formData.projectId) {
       setAssets(null);
-      const q = query(collection(db, "assets"), where("projectId", "==", String(formData.projectId)));
+      const q = query(collection(db, "assets"), where("projectId", "==", String(formData.projectId)), limit(50));
       const unsubscribe = onSnapshot(q, (snapshot) => {
         const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
         setAssets(data);

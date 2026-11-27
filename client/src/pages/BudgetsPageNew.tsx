@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { db } from "@/lib/firebase";
-import { collection, onSnapshot, addDoc, deleteDoc, doc, query, where } from "firebase/firestore";
+import { collection, onSnapshot, addDoc, deleteDoc, doc, query, where, limit } from "firebase/firestore";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -29,7 +29,7 @@ export default function BudgetsPageNew() {
   const [selectedBudgetId, setSelectedBudgetId] = useState<string | null>(null);
 
   useEffect(() => {
-    const unsub = onSnapshot(collection(db, "projects"), (snap) => {
+    const unsub = onSnapshot(query(collection(db, "projects"), limit(50)), (snap) => {
         setProjects(snap.docs.map(d => ({id: d.id, ...d.data()})));
     });
     return () => unsub();
@@ -38,7 +38,7 @@ export default function BudgetsPageNew() {
   useEffect(() => {
     if(selectedProjectId) {
         setIsLoading(true);
-        const q = query(collection(db, "budgets"), where("projectId", "==", String(selectedProjectId)));
+        const q = query(collection(db, "budgets"), where("projectId", "==", String(selectedProjectId)), limit(50));
         const unsub = onSnapshot(q, (snap) => {
             setBudgets(snap.docs.map(d => ({id: d.id, ...d.data()})));
             setIsLoading(false);
@@ -51,7 +51,7 @@ export default function BudgetsPageNew() {
 
   useEffect(() => {
     if(selectedBudgetId) {
-        const q = query(collection(db, "budget_items"), where("budgetId", "==", String(selectedBudgetId)));
+        const q = query(collection(db, "budget_items"), where("budgetId", "==", String(selectedBudgetId)), limit(50));
         const unsub = onSnapshot(q, (snap) => {
             setBudgetItems(snap.docs.map(d => ({id: d.id, ...d.data()})));
         });
@@ -156,7 +156,7 @@ export default function BudgetsPageNew() {
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
-        <h1 className="text-3xl font-bold text-foreground">Budgets</h1>
+        <h1 className="text-3xl font-bold text-foreground">Orçamentos</h1>
         <Dialog open={openBudgetDialog} onOpenChange={setOpenBudgetDialog}>
           <DialogTrigger asChild>
             <Button className="gap-2">
@@ -166,7 +166,7 @@ export default function BudgetsPageNew() {
           </DialogTrigger>
           <DialogContent>
             <DialogHeader>
-              <DialogTitle>Criar Novo Budget</DialogTitle>
+              <DialogTitle>Criar Novo Orçamento</DialogTitle>
             </DialogHeader>
             <form onSubmit={handleCreateBudget} className="space-y-4">
               <div>
@@ -185,7 +185,7 @@ export default function BudgetsPageNew() {
                 </Select>
               </div>
               <div>
-                <label className="text-sm font-medium">Nome do Budget</label>
+                <label className="text-sm font-medium">Nome do Orçamento</label>
                 <Input
                   required
                   value={budgetForm.name}
@@ -278,7 +278,7 @@ export default function BudgetsPageNew() {
                           </DialogTrigger>
                           <DialogContent className="max-w-2xl">
                             <DialogHeader>
-                              <DialogTitle>Adicionar Item ao Budget</DialogTitle>
+                              <DialogTitle>Adicionar Item ao Orçamento</DialogTitle>
                             </DialogHeader>
                             <form onSubmit={handleAddItem} className="space-y-4">
                               <div className="grid md:grid-cols-2 gap-4">

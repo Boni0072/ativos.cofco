@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { db } from "@/lib/firebase";
-import { collection, query, where, onSnapshot } from "firebase/firestore";
+import { collection, query, where, onSnapshot, limit } from "firebase/firestore";
 import { Card } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Loader2 } from "lucide-react";
@@ -19,7 +19,7 @@ export default function AssetBudgetSummary({ asset }: { asset: any }) {
 
   useEffect(() => {
     if (asset.projectId) {
-      const q = query(collection(db, "budgets"), where("projectId", "==", String(asset.projectId)));
+      const q = query(collection(db, "budgets"), where("projectId", "==", String(asset.projectId)), limit(50));
       const unsubscribe = onSnapshot(q, (snapshot) => {
         setBudgets(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
         setIsLoading(false);
@@ -40,7 +40,7 @@ export default function AssetBudgetSummary({ asset }: { asset: any }) {
 
   useEffect(() => {
     if (assetBudget?.id) {
-      const q = query(collection(db, "budget_items"), where("budgetId", "==", String(assetBudget.id)));
+      const q = query(collection(db, "budget_items"), where("budgetId", "==", String(assetBudget.id)), limit(50));
       const unsubscribe = onSnapshot(q, (snapshot) => {
         setBudgetItems(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
       });

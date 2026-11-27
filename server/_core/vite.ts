@@ -19,6 +19,9 @@ export async function setupVite(app: Express, server: Server) {
     hmr: {
       ...config.server?.hmr,
       server,
+      protocol: 'ws',
+      host: 'localhost',
+      port: parseInt(process.env.PORT || '3000'),
     },
     allowedHosts: true as const,
   };

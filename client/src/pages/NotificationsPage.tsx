@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { db } from "@/lib/firebase";
-import { getFirestore, doc, onSnapshot, updateDoc, collection } from 'firebase/firestore';
+import { collection, query, getDocs, updateDoc, deleteDoc, doc, onSnapshot, limit } from 'firebase/firestore';
 import { useAuth } from '@/_core/hooks/useAuth';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -43,16 +43,16 @@ export default function NotificationsPage() {
 
   // Data fetching
   useEffect(() => {
-    const unsubProjects = onSnapshot(collection(db, "projects"), (snapshot) => setProjects(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))));
+    const unsubProjects = onSnapshot(query(collection(db, "projects"), limit(50)), (snapshot) => setProjects(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))));
     
     // Busca apenas dados reais do banco
-    const unsubSchedules = onSnapshot(collection(db, "inventory_schedules"), (snapshot) => {
+    const unsubSchedules = onSnapshot(query(collection(db, "inventory_schedules"), limit(50)), (snapshot) => {
       setDbSchedules(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
     });
 
-    const unsubMovements = onSnapshot(collection(db, "asset_movements"), (snapshot) => setMovements(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))));
-    const unsubCostCenters = onSnapshot(collection(db, "cost_centers"), (snapshot) => setCostCenters(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))));
-    const unsubUsers = onSnapshot(collection(db, "users"), (snapshot) => setUsers(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))));
+    const unsubMovements = onSnapshot(query(collection(db, "asset_movements"), limit(50)), (snapshot) => setMovements(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))));
+    const unsubCostCenters = onSnapshot(query(collection(db, "cost_centers"), limit(50)), (snapshot) => setCostCenters(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))));
+    const unsubUsers = onSnapshot(query(collection(db, "users"), limit(50)), (snapshot) => setUsers(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))));
     
     const timer = setTimeout(() => setIsLoading(false), 500);
 
@@ -252,7 +252,7 @@ export default function NotificationsPage() {
       inventory_approval: "APROVAÇÕES DE INVENTÁRIO",
     };
 
-    let corpoEmail = `Olá ${userGroup.userName},\n\nIdentificamos ${userGroup.tasks.length} pendências no Sistema de Gestão de Obras aguardando sua regularização:\n\n`;
+    let corpoEmail = `Olá ${userGroup.userName},\n\nIdentificamos ${userGroup.tasks.length} pendências no Sistema de Gestão de Inventário aguardando sua regularização:\n\n`;
     Object.entries(taskHeaders).forEach(([type, header]) => {
       const tasks = userGroup.tasks.filter((t: any) => t.type === type);
       if (tasks.length > 0) {

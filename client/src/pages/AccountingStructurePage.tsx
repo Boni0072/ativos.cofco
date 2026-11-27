@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from "react";
 import { db } from "@/lib/firebase";
-import { collection, onSnapshot, doc, setDoc, updateDoc, deleteDoc, addDoc, writeBatch } from "firebase/firestore";
+import { collection, onSnapshot, doc, setDoc, updateDoc, deleteDoc, addDoc, writeBatch, query, where, limit } from "firebase/firestore";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -74,7 +74,7 @@ function ChartOfAccountsTab() {
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
-    const unsubscribe = onSnapshot(collection(db, "accounting_accounts"), (snapshot) => {
+    const unsubscribe = onSnapshot(query(collection(db, "accounting_accounts"), limit(50)), (snapshot) => {
       const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as AccountingAccount));
       setAccounts(data);
       setIsLoading(false);
@@ -346,7 +346,7 @@ function AssetClassesTab() {
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
-    const unsubscribe = onSnapshot(collection(db, "asset_classes"), (snapshot) => {
+    const unsubscribe = onSnapshot(query(collection(db, "asset_classes"), limit(50)), (snapshot) => {
       const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as AssetClass));
       setClasses(data);
       setIsLoading(false);
@@ -763,7 +763,7 @@ function CostCentersTab() {
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
-    const unsubscribe = onSnapshot(collection(db, "cost_centers"), (snapshot) => {
+    const unsubscribe = onSnapshot(query(collection(db, "cost_centers"), limit(50)), (snapshot) => {
       const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as CostCenter));
       setCenters(data.sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true })));
       setIsLoading(false);
@@ -772,7 +772,7 @@ function CostCentersTab() {
   }, []);
 
   useEffect(() => {
-    const unsubscribe = onSnapshot(collection(db, "users"), (snapshot) => {
+    const unsubscribe = onSnapshot(query(collection(db, "users"), limit(50)), (snapshot) => {
       const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
       setUsers(data);
     });

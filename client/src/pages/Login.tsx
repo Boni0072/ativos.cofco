@@ -159,7 +159,7 @@ export default function Login() {
           name: "Administrador (Dev)",
           email: "admin@oba.com",
           role: "diretoria",
-          allowedPages: ["dashboard", "projects", "assets", "asset-movements", "asset-depreciation", "budgets", "inventory", "reports", "accounting", "users"]
+          allowedPages: ["dashboard", "assets", "asset-expenses", "asset-movements", "inventory", "reports", "accounting", "users"]
         }));
         
         console.log("Login Admin (Dev) realizado. Token:", token);
@@ -222,12 +222,12 @@ export default function Login() {
 
       <Card className="w-full max-w-md z-10 border-slate-800 bg-slate-950/50 backdrop-blur-xl text-white shadow-2xl">
         <CardHeader className="space-y-4 flex flex-col items-center text-center pb-2">
-          <div className="relative w-28 h-28 mb-2">
+          <div className="relative w-48 h-48 mb-2">
             <div className="absolute inset-0 bg-orange-500/30 rounded-full blur-xl animate-pulse" />
             <img 
-              src="/oba.svg" 
+              src="/cofco.png" 
               alt="Logo Oba" 
-              className="w-full h-full relative z-10 drop-shadow-lg animate-[bounce_3s_infinite]"
+              className="w-full h-full relative z-10 drop-shadow-2xl object-contain"
             />
           </div>
           <div>

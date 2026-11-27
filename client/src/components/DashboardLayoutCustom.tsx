@@ -1,13 +1,15 @@
-import React, { useState, useEffect, useRef } from 'react';
+﻿import React, { useState, useEffect, useRef } from 'react';
+import SilentErrorBoundary from './SilentErrorBoundary';
 import { db } from "@/lib/firebase";
-import { collection, onSnapshot, updateDoc, doc } from "firebase/firestore";
+import { collection, onSnapshot, updateDoc, doc, query, limit } from "firebase/firestore";
 import { useAuth } from '@/_core/hooks/useAuth';
 import { getLoginUrl } from '@/const';
 import { useLocation } from 'wouter';
-import { Menu, X, LogOut, Home, FileText, DollarSign, Package, BarChart3, Landmark, Users, Bell, CheckCircle2, XCircle, ClipboardList, Eye, Check, ArrowRightLeft, TrendingDown } from 'lucide-react';
+import { Menu, X, LogOut, Home, Package, BarChart3, Landmark, Users, Bell, CheckCircle2, XCircle, ClipboardList, Eye, Check, ArrowRightLeft, MapPin, Receipt } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { toast } from "sonner";
+import { playSuccessSound } from "@/lib/utils";
 
 interface DashboardLayoutProps {
   children: React.ReactNode;
@@ -28,8 +30,21 @@ const sendEmailNotification = (to: string, subject: string, body: string) => {
 export default function DashboardLayout({ children }: DashboardLayoutProps) {
   const { user: authUser, logout, isAuthenticated } = useAuth();
   const [user, setUser] = useState<any>(authUser);
+  const [location, setLocation] = useLocation();
+  const mounted = useRef(true);
 
   useEffect(() => {
+    mounted.current = true;
+    if (!authUser) {
+      setLocation("/login");
+    }
+    return () => {
+      mounted.current = false;
+    };
+  }, [authUser, setLocation]);
+
+  useEffect(() => {
+    if (!mounted.current) return;
     if (authUser) {
       setUser(authUser);
     } else {
@@ -44,7 +59,6 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
     }
   }, [authUser]);
 
-  const [location, setLocation] = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [pendingInventoryCount, setPendingInventoryCount] = useState(0);
   const [myPendingSchedules, setMyPendingSchedules] = useState<any[]>([]);
@@ -69,7 +83,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
   const userId = (user as any)?.id || (user as any)?.openId || (user as any)?.uid || (user as any)?.sub;
 
   useEffect(() => {
-    const unsubscribe = onSnapshot(collection(db, "projects"), (snapshot) => {
+    const unsubscribe = onSnapshot(query(collection(db, "projects"), limit(50)), (snapshot) => {
       const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
       setProjects(data);
     });
@@ -77,7 +91,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
   }, []);
 
   useEffect(() => {
-    const unsubscribe = onSnapshot(collection(db, "cost_centers"), (snapshot) => {
+    const unsubscribe = onSnapshot(query(collection(db, "cost_centers"), limit(50)), (snapshot) => {
       const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
       setCostCenters(data);
     });
@@ -113,8 +127,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
   useEffect(() => {
     const currentCount = pendingProjects.length;
     if (currentCount > prevPendingProjectsCountRef.current) {
-      const audio = new Audio("https://assets.mixkit.co/active_storage/sfx/2869/2869-preview.mp3");
-      audio.play().catch(e => console.log("Audio play failed (autoplay policy)", e));
+      playSuccessSound();
     }
     prevPendingProjectsCountRef.current = currentCount;
   }, [pendingProjects.length]);
@@ -126,7 +139,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
   useEffect(() => {
     // Efeito 1: Apenas escuta o Banco de Dados Real
     if (!userId) return;
-    const unsubscribe = onSnapshot(collection(db, "inventory_schedules"), (snapshot) => {
+    const unsubscribe = onSnapshot(query(collection(db, "inventory_schedules"), limit(50)), (snapshot) => {
       setDbSchedules(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
     });
     return () => unsubscribe();
@@ -185,8 +198,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
 
       // Removida restrição de email para garantir que o Toast apareça sempre
       if (newSchedules.length > 0 && user) {
-           const audio = new Audio("https://assets.mixkit.co/active_storage/sfx/2869/2869-preview.mp3");
-           audio.play().catch(e => console.log("Audio play failed", e));
+           playSuccessSound();
 
            const subject = `Novo Inventário Agendado: ${newSchedules.length} tarefa(s)`;
            const body = `Olá ${user.name || 'Usuário'},\n\nVocê foi designado para realizar novos inventários.\n\nDetalhes:\n${newSchedules.map((s: any) => `- Data: ${s.date?.toDate ? s.date.toDate().toLocaleDateString('pt-BR') : new Date(s.date).toLocaleDateString('pt-BR')}`).join('\n')}\n\nAcesse o sistema para iniciar a contagem.`;
@@ -215,8 +227,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
       const newApprovals = myApprovals.filter(a => !prevPendingInventoryApprovalIds.current.includes(a.id));
 
       if (newApprovals.length > 0 && user) {
-           const audio = new Audio("https://assets.mixkit.co/active_storage/sfx/2869/2869-preview.mp3");
-           audio.play().catch(e => console.log("Audio play failed", e));
+           playSuccessSound();
 
            const subject = `Você tem ${newApprovals.length} nova(s) aprovação(ões) de inventário`;
            const body = `Olá ${user.name || 'Usuário'},\n\nExistem novas solicitações de aprovação de inventário no sistema.\n\nDetalhes:\n${newApprovals.map(s => `- Inventário de ${s.date?.toDate ? s.date.toDate().toLocaleDateString('pt-BR') : new Date(s.date).toLocaleDateString('pt-BR')} com ${s.assetIds.length} ativos.`).join('\n')}\n\nPor favor, acesse o sistema para revisar.\n\nLink: ${window.location.origin}/inventory`;
@@ -236,7 +247,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
   useEffect(() => {
     if (!userId || !costCenters.length || !user) return;
 
-    const q = collection(db, "asset_movements");
+    const q = query(collection(db, "asset_movements"), limit(50));
     const unsubscribe = onSnapshot(q, (snapshot) => {
         const movements = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
         
@@ -254,11 +265,10 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
         const newMovements = myPendingMovements.filter(m => !prevPendingMovementIds.current.includes(m.id));
 
         if (newMovements.length > 0 && user) {
-            const audio = new Audio("https://assets.mixkit.co/active_storage/sfx/2869/2869-preview.mp3");
-            audio.play().catch(e => console.log("Audio play failed", e));
+            playSuccessSound();
 
             const subject = `Você tem ${newMovements.length} nova(s) aprovação(ões) de movimentação de ativo`;
-            const body = `Olá ${user.name || 'Usuário'},\n\nExistem novas solicitações de aprovação de movimentação de ativos no sistema.\n\nDetalhes:\n${newMovements.map(m => `- Ativo: ${m.assetName} (${m.assetNumber}) para o CC ${m.destinationCostCenter}.`).join('\n')}\n\nPor favor, acesse o sistema para revisar.\n\nLink: ${window.location.origin}/asset-movements`;
+            const body = `Olá ${user.name || 'Usuário'},\n\nExistem novas solicitações de aprovação de movimentação de ativos no sistema.\n\nDetalhes:\n${newMovements.map((m: any) => `- Ativo: ${m.assetName} (${m.assetNumber}) para o CC ${m.destinationCostCenter}.`).join('\n')}\n\nPor favor, acesse o sistema para revisar.\n\nLink: ${window.location.origin}/asset-movements`;
 
             toast.info(subject, {
               action: {
@@ -289,8 +299,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
       };
       const newHistory = [...(project.approvalHistory || []), historyEntry];
       await updateDoc(doc(db, "projects", project.id), { status: nextStatus, approvalHistory: newHistory });
-      const audio = new Audio("https://assets.mixkit.co/active_storage/sfx/2869/2869-preview.mp3");
-      audio.play().catch(e => console.error("Audio play failed", e));
+      playSuccessSound();
       toast.success(`Projeto ${project.name} aprovado!`);
     }
   };
@@ -305,8 +314,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
     };
     const newHistory = [...(project.approvalHistory || []), historyEntry];
     await updateDoc(doc(db, "projects", project.id), { status: 'rejeitado', approvalHistory: newHistory });
-    const audio = new Audio("https://assets.mixkit.co/active_storage/sfx/2869/2869-preview.mp3");
-    audio.play().catch(e => console.error("Audio play failed", e));
+    playSuccessSound();
     toast.success(`Projeto ${project.name} rejeitado.`);
   };
 
@@ -335,13 +343,12 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
   }, [totalNotifications]);
 
   const navItems = [
-    { id: 'dashboard', label: 'Dashboard', icon: Home, path: '/dashboard' },
-    { id: 'projects', label: 'Obras', icon: FileText, path: '/projects' },
-    { id: 'budgets', label: 'Budgets', icon: DollarSign, path: '/budgets' },
+    { id: 'dashboard', label: 'Painel', icon: Home, path: '/dashboard' },
     { id: 'assets', label: 'Cadastro de Ativos', icon: Package, path: '/assets' },
+    { id: 'asset-expenses', label: 'Despesas de Ativos', icon: Receipt, path: '/asset-expenses' },
     { id: 'asset-movements', label: 'Movimentações', icon: ArrowRightLeft, path: '/asset-movements', notificationCount: pendingMovements.length },
-    { id: 'asset-depreciation', label: 'Depreciação', icon: TrendingDown, path: '/asset-depreciation' },
     { id: 'inventory', label: 'Inventários', icon: ClipboardList, path: '/inventory', notificationCount: pendingInventoryCount + pendingInventoryApprovalCount },
+    { id: 'planta-baixa', label: 'Planta Baixa', icon: MapPin, path: '/planta-baixa' },
     { id: 'reports', label: 'Relatórios', icon: BarChart3, path: '/reports' },
     { id: 'accounting', label: 'Estrutura Contábil', icon: Landmark, path: '/accounting' },
     { id: 'users', label: 'Usuários', icon: Users, path: '/users' },
@@ -358,7 +365,9 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
     if (!allowedPages || !Array.isArray(allowedPages)) return false;
 
     // Permite acesso apenas se a página estiver na lista de permissões.
-    return allowedPages.includes(item.id) || item.id === 'dashboard';
+    return allowedPages.includes(item.id) ||
+      item.id === 'dashboard' ||
+      (item.id === 'asset-expenses' && allowedPages.includes('assets'));
   });
 
   const steps = [
@@ -369,15 +378,16 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
   ];
 
   return (
-    <div className="flex h-screen bg-background">
+    <SilentErrorBoundary>
+      <div className="flex h-screen bg-background">
       {/* Sidebar */}
-      <div className={`${sidebarOpen ? 'w-64' : 'w-0'} bg-[#0b543e] text-white transition-all duration-300 flex flex-col border-r border-[#a5b3c4] overflow-hidden`}>
+      <div className={`${sidebarOpen ? 'w-64' : 'w-0'} bg-[#bbdefb] text-slate-800 transition-all duration-300 flex flex-col border-r border-[#90caf9] overflow-hidden`}>
         {/* Logo */}
         <div className="p-4 border-b border-[#a5b3c4] flex items-center justify-center relative">
           {sidebarOpen && (
             <div className="flex flex-col items-center gap-2">
-              <img src="/oba.svg" alt="Ícone Oba" className="w-32 h-32" />
-              <h2 className="text-xl font-bold">Controle de Obras</h2>
+              <img src="/cofco.png" alt="Ícone COFCO" className="w-48 h-48 object-contain drop-shadow-lg" />
+              <h2 className="text-xl font-bold">Controle de Ativos</h2>
             </div>
           )}
           <button
@@ -401,14 +411,14 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
                 onClick={() => setLocation(item.path)}
                 className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg transition ${
                   isActive
-                    ? 'bg-white text-[#F5821F] font-bold shadow-sm'
-                    : 'text-white/90 hover:bg-white/10'
+                    ? 'bg-white text-black font-bold shadow-sm'
+                    : 'text-black hover:bg-white/10'
                 }`}
               >
-                <Icon size={20} className={hasNotification ? "text-orange-400" : ""} />
-                {sidebarOpen && <span className={hasNotification ? "text-orange-400 font-bold" : ""}>{item.label}</span>}
+                <Icon size={20} className={hasNotification ? "text-slate-800" : ""} />
+                {sidebarOpen && <span key={item.path} className={hasNotification ? "text-slate-800 font-bold" : ""}>{item.label}</span>}
                 {sidebarOpen && hasNotification && (
-                  <span className="ml-auto bg-red-500 text-white text-[10px] font-bold px-2 py-0.5 rounded-full animate-pulse">
+                  <span key={`badge-${item.path}`} className="ml-auto bg-red-500 text-white text-[10px] font-bold px-2 py-0.5 rounded-full animate-pulse">
                     {item.notificationCount}
                   </span>
                 )}
@@ -518,7 +528,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
                 <Menu size={24} className="text-slate-700" />
               </button>
             )}
-            <h1 className="text-2xl font-bold text-slate-700">Sistema de Gestão de Obras</h1>
+            <h1 className="text-2xl font-bold text-slate-700">Sistema de Gestão de Inventário</h1>
           </div>
           <div className="flex items-center gap-4">
             
@@ -541,7 +551,6 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
                 localStorage.removeItem("obras_token");
                 localStorage.removeItem("obras_user");
                 logout();
-                window.location.href = "/login";
               }}
               className="flex items-center gap-2 px-3 py-2 bg-slate-100 hover:bg-slate-200 rounded-lg transition text-sm text-slate-700"
             >
@@ -559,5 +568,6 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
         </main>
       </div>
     </div>
+    </SilentErrorBoundary>
   );
 }

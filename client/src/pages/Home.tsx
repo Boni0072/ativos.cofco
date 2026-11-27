@@ -41,7 +41,7 @@ export default function Home() {
           {/* Feature 2 */}
           <div className="bg-slate-800 rounded-lg p-8 border border-slate-700 hover:border-blue-500 transition">
             <DollarSign className="w-12 h-12 text-green-400 mb-4" />
-            <h3 className="text-xl font-semibold text-white mb-2">Controle de Budgets</h3>
+            <h3 className="text-xl font-semibold text-white mb-2">Controle de Orçamentos</h3>
             <p className="text-gray-300">Planejamento e acompanhamento de orçamentos com análise de variações.</p>
           </div>
 
@@ -62,7 +62,7 @@ export default function Home() {
           {/* Feature 5 */}
           <div className="bg-slate-800 rounded-lg p-8 border border-slate-700 hover:border-blue-500 transition">
             <TrendingUp className="w-12 h-12 text-red-400 mb-4" />
-            <h3 className="text-xl font-semibold text-white mb-2">Dashboard Executivo</h3>
+            <h3 className="text-xl font-semibold text-white mb-2">Painel Executivo</h3>
             <p className="text-gray-300">Visualizações em tempo real com gráficos e filtros avançados.</p>
           </div>
 
@@ -70,7 +70,7 @@ export default function Home() {
           <div className="bg-slate-800 rounded-lg p-8 border border-slate-700 hover:border-blue-500 transition">
             <TrendingUp className="w-12 h-12 text-cyan-400 mb-4" />
             <h3 className="text-xl font-semibold text-white mb-2">Relatórios Detalhados</h3>
-            <p className="text-gray-300">Análises completas de despesas, budgets e status de projetos.</p>
+            <p className="text-gray-300">Análises completas de despesas, orçamentos e status de projetos.</p>
           </div>
         </div>
       </section>
@@ -89,7 +89,7 @@ export default function Home() {
 
       {/* Footer */}
       <footer className="border-t border-slate-700 py-8 text-center text-gray-400">
-        <p>&copy; 2026 Sistema de Gestão de Obras. Todos os direitos reservados.</p>
+        <p>&copy; 2026 Sistema de Gestão de Inventário. Todos os direitos reservados.</p>
       </footer>
     </div>
   );

@@ -159,7 +159,7 @@ import {
 } from "@/components/ui/tooltip";
 import { useTheme } from "@/contexts/ThemeContext";
 import { format } from "date-fns";
-import { zhCN } from "date-fns/locale";
+import { ptBR } from "date-fns/locale";
 import {
   AlertCircle,
   CalendarIcon,
@@ -471,7 +471,7 @@ export default function ComponentsShowcase() {
                   </InputOTP>
                 </div>
                 <div className="space-y-2">
-                  <Label>Date Time Picker</Label>
+                  <Label>Seletor de data e hora</Label>
                   <Popover>
                     <PopoverTrigger asChild>
                       <Button
@@ -482,9 +482,9 @@ export default function ComponentsShowcase() {
                       >
                         <CalendarIcon className="mr-2 h-4 w-4" />
                         {datePickerDate ? (
-                          format(datePickerDate, "PPP HH:mm", { locale: zhCN })
+                          format(datePickerDate, "PPP 'às' HH:mm", { locale: ptBR })
                         ) : (
-                          <span>Select date and time</span>
+                          <span>Selecione data e hora</span>
                         )}
                       </Button>
                     </PopoverTrigger>
@@ -498,14 +498,14 @@ export default function ComponentsShowcase() {
                         <div className="border-t pt-3 space-y-2">
                           <Label className="flex items-center gap-2">
                             <Clock className="h-4 w-4" />
-                            Time
+                            Horário
                           </Label>
                           <div className="flex gap-2">
                             <Input
                               type="time"
                               value={
                                 datePickerDate
-                                  ? format(datePickerDate, "HH:mm")
+                                  ? format(datePickerDate, "HH:mm", { locale: ptBR })
                                   : "00:00"
                               }
                               onChange={e => {
@@ -526,15 +526,15 @@ export default function ComponentsShowcase() {
                   </Popover>
                   {datePickerDate && (
                     <p className="text-sm text-muted-foreground">
-                      Selected:{" "}
-                      {format(datePickerDate, "yyyy/MM/dd  HH:mm", {
-                        locale: zhCN,
+                      Selecionado:{" "}
+                      {format(datePickerDate, "dd/MM/yyyy 'às' HH:mm", {
+                        locale: ptBR,
                       })}
                     </p>
                   )}
                 </div>
                 <div className="space-y-2">
-                  <Label>Searchable Dropdown</Label>
+                  <Label>Lista suspensa com busca</Label>
                   <Popover open={openCombobox} onOpenChange={setOpenCombobox}>
                     <PopoverTrigger asChild>
                       <Button
@@ -601,7 +601,7 @@ export default function ComponentsShowcase() {
                   </Popover>
                   {selectedFramework && (
                     <p className="text-sm text-muted-foreground">
-                      Selected:{" "}
+                      Selecionado:{" "}
                       {
                         [
                           { value: "react", label: "React" },
@@ -620,7 +620,7 @@ export default function ComponentsShowcase() {
                   <div className="grid grid-cols-2 gap-4">
                     <div className="space-y-2">
                       <Label htmlFor="month" className="text-sm font-medium">
-                        Month
+                        Mês
                       </Label>
                       <Select
                         value={selectedMonth}
@@ -645,7 +645,7 @@ export default function ComponentsShowcase() {
                     </div>
                     <div className="space-y-2">
                       <Label htmlFor="year" className="text-sm font-medium">
-                        Year
+                        Ano
                       </Label>
                       <Select
                         value={selectedYear}
@@ -669,7 +669,7 @@ export default function ComponentsShowcase() {
                   </div>
                   {selectedMonth && selectedYear && (
                     <p className="text-sm text-muted-foreground">
-                      Selected: {selectedYear}/{selectedMonth}/
+                      Selecionado: {selectedMonth}/{selectedYear}
                     </p>
                   )}
                 </div>
@@ -826,7 +826,7 @@ export default function ComponentsShowcase() {
                       </MenubarContent>
                     </MenubarMenu>
                     <MenubarMenu>
-                      <MenubarTrigger>Edit</MenubarTrigger>
+                      <MenubarTrigger>Editar</MenubarTrigger>
                       <MenubarContent>
                         <MenubarItem>Undo</MenubarItem>
                         <MenubarItem>Redo</MenubarItem>
@@ -847,7 +847,7 @@ export default function ComponentsShowcase() {
                   <Breadcrumb>
                     <BreadcrumbList>
                       <BreadcrumbItem>
-                        <BreadcrumbLink href="/">Home</BreadcrumbLink>
+                        <BreadcrumbLink href="/">Início</BreadcrumbLink>
                       </BreadcrumbItem>
                       <BreadcrumbSeparator />
                       <BreadcrumbItem>
@@ -894,7 +894,7 @@ export default function ComponentsShowcase() {
               <TabsList className="grid w-full grid-cols-3">
                 <TabsTrigger value="account">Account</TabsTrigger>
                 <TabsTrigger value="password">Password</TabsTrigger>
-                <TabsTrigger value="settings">Settings</TabsTrigger>
+                <TabsTrigger value="settings">Configurações</TabsTrigger>
               </TabsList>
               <TabsContent value="account">
                 <Card>
@@ -911,7 +911,7 @@ export default function ComponentsShowcase() {
                     </div>
                   </CardContent>
                   <CardFooter>
-                    <Button>Save changes</Button>
+                    <Button>Salvar alterações</Button>
                   </CardFooter>
                 </Card>
               </TabsContent>
@@ -934,14 +934,14 @@ export default function ComponentsShowcase() {
                     </div>
                   </CardContent>
                   <CardFooter>
-                    <Button>Save password</Button>
+                    <Button>Salvar senha</Button>
                   </CardFooter>
                 </Card>
               </TabsContent>
               <TabsContent value="settings">
                 <Card>
                   <CardHeader>
-                    <CardTitle>Settings</CardTitle>
+                    <CardTitle>Configurações</CardTitle>
                     <CardDescription>
                       Manage your settings here.
                     </CardDescription>
@@ -1022,7 +1022,7 @@ export default function ComponentsShowcase() {
                 <div className="flex flex-wrap gap-4">
                   <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
                     <DialogTrigger asChild>
-                      <Button variant="outline">Open Dialog</Button>
+                      <Button variant="outline">Abrir diálogo</Button>
                     </DialogTrigger>
                     <DialogContent>
                       <DialogHeader>
@@ -1051,18 +1051,18 @@ export default function ComponentsShowcase() {
                         >
                           Cancel
                         </Button>
-                        <Button onClick={handleDialogSubmit}>Submit</Button>
+                        <Button onClick={handleDialogSubmit}>Enviar</Button>
                       </div>
                     </DialogContent>
                   </Dialog>
 
                   <Sheet>
                     <SheetTrigger asChild>
-                      <Button variant="outline">Open Sheet</Button>
+                      <Button variant="outline">Abrir painel</Button>
                     </SheetTrigger>
                     <SheetContent>
                       <SheetHeader>
-                        <SheetTitle>Edit profile</SheetTitle>
+                        <SheetTitle>Editar perfil</SheetTitle>
                         <SheetDescription>
                           Make changes to your profile here. Click save when
                           you're done.
@@ -1073,7 +1073,7 @@ export default function ComponentsShowcase() {
 
                   <Drawer>
                     <DrawerTrigger asChild>
-                      <Button variant="outline">Open Drawer</Button>
+                      <Button variant="outline">Abrir painel lateral</Button>
                     </DrawerTrigger>
                     <DrawerContent>
                       <DrawerHeader>
@@ -1083,9 +1083,9 @@ export default function ComponentsShowcase() {
                         </DrawerDescription>
                       </DrawerHeader>
                       <DrawerFooter>
-                        <Button>Submit</Button>
+                        <Button>Enviar</Button>
                         <DrawerClose asChild>
-                          <Button variant="outline">Cancel</Button>
+                          <Button variant="outline">Cancelar</Button>
                         </DrawerClose>
                       </DrawerFooter>
                     </DrawerContent>
@@ -1093,7 +1093,7 @@ export default function ComponentsShowcase() {
 
                   <Popover>
                     <PopoverTrigger asChild>
-                      <Button variant="outline">Open Popover</Button>
+                      <Button variant="outline">Abrir popover</Button>
                     </PopoverTrigger>
                     <PopoverContent>
                       <div className="space-y-2">

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { db } from "@/lib/firebase";
-import { collection, onSnapshot, addDoc, updateDoc, doc, query, orderBy } from "firebase/firestore";
+import { collection, onSnapshot, addDoc, updateDoc, doc, query, orderBy, limit } from "firebase/firestore";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -46,7 +46,7 @@ export default function AssetMovementsPage() {
 
   // Buscar Ativos
   useEffect(() => {
-    const q = query(collection(db, "assets"));
+    const q = query(collection(db, "assets"), limit(50));
     const unsubscribe = onSnapshot(q, (snapshot) => {
       const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
       setAssets(data);
@@ -56,7 +56,7 @@ export default function AssetMovementsPage() {
 
   // Buscar Obras
   useEffect(() => {
-    const unsubscribe = onSnapshot(collection(db, "projects"), (snapshot) => {
+    const unsubscribe = onSnapshot(query(collection(db, "projects"), limit(50)), (snapshot) => {
       const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
       setProjects(data);
     });
@@ -65,7 +65,7 @@ export default function AssetMovementsPage() {
 
   // Buscar Centros de Custo
   useEffect(() => {
-    const unsubscribe = onSnapshot(collection(db, "cost_centers"), (snapshot) => {
+    const unsubscribe = onSnapshot(query(collection(db, "cost_centers"), limit(50)), (snapshot) => {
       const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
       setCostCenters(data);
     });
@@ -73,7 +73,7 @@ export default function AssetMovementsPage() {
   }, []);
   // Buscar Histórico de Movimentações
   useEffect(() => {
-    const q = query(collection(db, "asset_movements"), orderBy("date", "desc"));
+    const q = query(collection(db, "asset_movements"), orderBy("date", "desc"), limit(50));
     const unsubscribe = onSnapshot(q, (snapshot) => {
       const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
       setMovements(data);
@@ -409,6 +409,9 @@ export default function AssetMovementsPage() {
             <DialogContent className="max-w-2xl">
               <DialogHeader>
                 <DialogTitle>Registrar Movimentação ou Baixa</DialogTitle>
+                <DialogDescription>
+                  Preencha os dados para registrar a movimentação ou baixa do ativo.
+                </DialogDescription>
               </DialogHeader>
               <form onSubmit={handleSubmit} className="space-y-4 py-4">
                 <div className="grid grid-cols-2 gap-4">
