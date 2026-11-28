@@ -68,16 +68,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
   const [costCenters, setCostCenters] = useState<any[]>([]);
   const [viewProject, setViewProject] = useState<any | null>(null);
   const [pendingMovements, setPendingMovements] = useState<any[]>([]);
-  const [dbSchedules, setDbSchedules] = useState<any[]>([]); // Estado separado para dados reais
-  
-  // Estado para forçar atualização quando os mocks mudam
-  const [mockUpdateTrigger, setMockUpdateTrigger] = useState(0);
-
-  useEffect(() => {
-    const handler = () => setMockUpdateTrigger(prev => prev + 1);
-    window.addEventListener("local-mock-update", handler);
-    return () => window.removeEventListener("local-mock-update", handler);
-  }, []);
+  const [dbSchedules, setDbSchedules] = useState<any[]>([]);
 
   // Garante a leitura do ID independente do formato do objeto user
   const userId = (user as any)?.id || (user as any)?.openId || (user as any)?.uid || (user as any)?.sub;
@@ -146,45 +137,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
   }, [userId]);
 
   useEffect(() => {
-      // Efeito 2: Processa Mocks + Dados Reais (Roda sempre que Mocks mudam ou DB muda)
-      // --- MOCK INJECTION PARA O DASHBOARD ---
-      // Garante que o sino mostre a mesma contagem que a página de notificações
-      const processedMocks = JSON.parse(localStorage.getItem("mock_processed_schedules") || "[]");
-      const statusOverrides = JSON.parse(localStorage.getItem("mock_status_overrides") || "{}");
-
-      const mockSchedulesRaw = userId ? [
-        {
-          id: "mock-schedule-pending",
-          requesterId: userId,
-          assetIds: ["mock-asset-1", "mock-asset-2"],
-          userIds: [userId],
-          date: new Date().toISOString(),
-          notes: "Inventário Mensal (Simulação)",
-          status: 'pending',
-          createdAt: new Date().toISOString()
-        },
-        {
-          id: "mock-schedule-approval",
-          requesterId: userId,
-          assetIds: ["mock-asset-3"],
-          userIds: ["user-other"],
-          date: new Date().toISOString(),
-          notes: "Aguardando Aprovação do Gestor (Simulação)",
-          status: 'waiting_approval',
-          results: [{ assetId: "mock-asset-3", verified: true, newCostCenter: "CC-TEST" }],
-          createdAt: new Date().toISOString()
-        }
-      ] : [];
-
-      // Aplica filtros de estado (Aprovado/Rejeitado) aos mocks
-      const mockSchedules = mockSchedulesRaw.map(s => {
-          if (statusOverrides[s.id]) {
-              return { ...s, status: statusOverrides[s.id] };
-          }
-          return s;
-      }).filter((s: any) => !processedMocks.includes(s.id));
-
-      const schedules = [...dbSchedules, ...mockSchedules];
+      const schedules = dbSchedules;
       
       const mySchedules = schedules.filter((s: any) =>
         s.status === 'pending' && s.userIds && s.userIds.map(String).includes(String(userId))
@@ -242,7 +195,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
 
       prevPendingInventoryApprovalIds.current = currentApprovalIds;
       setPendingInventoryApprovalCount(myApprovals.length);
-  }, [dbSchedules, userId, user, mockUpdateTrigger]); // Recalcula quando DB ou Mock muda
+  }, [dbSchedules, userId, user]);
 
   useEffect(() => {
     if (!userId || !costCenters.length || !user) return;

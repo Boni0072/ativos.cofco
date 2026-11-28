@@ -21,8 +21,7 @@ export default function NotificationsPage() {
   const [, setLocation] = useLocation();
 
   const [projects, setProjects] = useState<any[]>([]);
-  const [schedules, setSchedules] = useState<any[]>([]);
-  const [dbSchedules, setDbSchedules] = useState<any[]>([]); // Estado separado
+  const [dbSchedules, setDbSchedules] = useState<any[]>([]);
   const [movements, setMovements] = useState<any[]>([]);
   const [costCenters, setCostCenters] = useState<any[]>([]);
   const [users, setUsers] = useState<any[]>([]);
@@ -31,15 +30,6 @@ export default function NotificationsPage() {
   const [rejectionDialog, setRejectionDialog] = useState<{open: boolean, projectId: string | null}>({open: false, projectId: null});
   const [rejectionReason, setRejectionReason] = useState("");
   const [showEmailModal, setShowEmailModal] = useState(false);
-
-  // Estado para forçar atualização quando os mocks mudam
-  const [mockUpdateTrigger, setMockUpdateTrigger] = useState(0);
-
-  useEffect(() => {
-    const handler = () => setMockUpdateTrigger(prev => prev + 1);
-    window.addEventListener("local-mock-update", handler);
-    return () => window.removeEventListener("local-mock-update", handler);
-  }, []);
 
   // Data fetching
   useEffect(() => {
@@ -66,50 +56,6 @@ export default function NotificationsPage() {
     };
   }, []); // Remove dependências instáveis daqui
 
-  // Efeito dedicado para combinar DB + Mocks
-  useEffect(() => {
-      // Garante que o usuário veja notificações mesmo sem dados no banco (Modo Demo/Frontend-Only)
-      const currentUserId = (user as any)?.id || (user as any)?.openId || (user as any)?.uid || (user as any)?.sub;
-      
-      // LÊ O ESTADO DOS MOCKS DO LOCALSTORAGE
-      const processedMocks = JSON.parse(localStorage.getItem("mock_processed_schedules") || "[]");
-      const statusOverrides = JSON.parse(localStorage.getItem("mock_status_overrides") || "{}");
-
-      const mockSchedulesRaw = currentUserId ? [
-        {
-          id: "mock-schedule-pending",
-          requesterId: currentUserId,
-          assetIds: ["mock-asset-1", "mock-asset-2"],
-          userIds: [currentUserId],
-          date: new Date().toISOString(),
-          notes: "Inventário Mensal (Simulação)",
-          status: 'pending',
-          createdAt: new Date().toISOString()
-        },
-        {
-          id: "mock-schedule-approval",
-          requesterId: currentUserId,
-          assetIds: ["mock-asset-3"],
-          userIds: ["user-other"],
-          date: new Date().toISOString(),
-          notes: "Aguardando Aprovação do Gestor (Simulação)",
-          status: 'waiting_approval',
-          results: [{ assetId: "mock-asset-3", verified: true, newCostCenter: "CC-TEST" }],
-          createdAt: new Date().toISOString()
-        }
-      ] : [];
-
-      // APLICA FILTROS E STATUS ATUALIZADOS
-      const mockSchedules = mockSchedulesRaw.map(s => {
-          if (statusOverrides[s.id]) {
-              return { ...s, status: statusOverrides[s.id] };
-          }
-          return s;
-      }).filter(s => !processedMocks.includes(s.id));
-
-      setSchedules([...dbSchedules, ...mockSchedules]);
-  }, [dbSchedules, user, mockUpdateTrigger]); // Recalcula sempre que DB ou Mock mudar
-
   // Memoized pending items
   const userId = (user as any)?.id || (user as any)?.openId || (user as any)?.uid || (user as any)?.sub;
   const userRole = (user as any)?.role;
@@ -135,17 +81,17 @@ export default function NotificationsPage() {
     });
   }, [projects, user, userRole]);
 
-  const myPendingSchedules = useMemo(() => schedules.filter(s => 
+  const myPendingSchedules = useMemo(() => dbSchedules.filter(s =>
     s.status === 'pending' && userId && s.userIds && s.userIds.map(String).includes(String(userId))
-  ), [schedules, userId]);
+  ), [dbSchedules, userId]);
 
-  const pendingInventoryApprovals = useMemo(() => schedules.filter(s => 
+  const pendingInventoryApprovals = useMemo(() => dbSchedules.filter(s =>
     s.status === 'waiting_approval' && (
       userRole === 'admin' || 
       userRole === 'diretoria' ||
       (s.requesterId && String(s.requesterId) === String(userId))
     )
-  ), [schedules, userId, userRole]);
+  ), [dbSchedules, userId, userRole]);
 
   const pendingMovementApprovals = useMemo(() => {
     if (!userId || !costCenters.length || !user) return [];
@@ -170,8 +116,8 @@ export default function NotificationsPage() {
     return projects.filter(p => pendingStatuses.includes(p.status));
   }, [projects]);
 
-  const allPendingSchedules = useMemo(() => schedules.filter(s => s.status === 'pending'), [schedules]);
-  const allPendingInventoryApprovals = useMemo(() => schedules.filter(s => s.status === 'waiting_approval'), [schedules]);
+  const allPendingSchedules = useMemo(() => dbSchedules.filter(s => s.status === 'pending'), [dbSchedules]);
+  const allPendingInventoryApprovals = useMemo(() => dbSchedules.filter(s => s.status === 'waiting_approval'), [dbSchedules]);
   const allPendingMovementApprovals = useMemo(() => movements.filter(mov => mov.status === 'pending_approval' && mov.type === 'transfer_cost_center'), [movements]);
 
   const notificationsByUser = useMemo(() => {
