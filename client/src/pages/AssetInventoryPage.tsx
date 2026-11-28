@@ -450,6 +450,26 @@ export default function AssetInventoryPage() {
       }
     }
   }, [schedules]); // Adicionado dependência para evitar loops ou execução incorreta
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('openSchedule') !== '1' || assets.length === 0) return;
+
+    const requestedAssetIds = [...new Set(params.getAll('assetId'))];
+    const selectedIds = requestedAssetIds.filter(assetId =>
+      assets.some(asset => String(asset.id) === assetId)
+    );
+
+    if (selectedIds.length === 0) {
+      toast.error("Não foi possível localizar os ativos selecionados para o agendamento.");
+    } else {
+      setSelectedAssetIds(selectedIds);
+      setIsScheduleOpen(true);
+    }
+
+    window.history.replaceState({}, '', window.location.pathname);
+  }, [assets]);
+
   // Garante a leitura do ID independente do formato do objeto user (id, uid, openId, sub)
   const currentUserId = (user as any)?.id || (user as any)?.openId || (user as any)?.uid || (user as any)?.sub;
   const userRole = (user as any)?.role;

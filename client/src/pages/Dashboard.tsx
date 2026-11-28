@@ -134,6 +134,7 @@ const getMovementDayKey = (value: any): string | null => {
 
 export default function Dashboard() {
   const { user } = useAuth();
+  const [, setLocation] = useLocation();
   const [viewMode, setViewMode] = useState<'assets'>('assets');
   const [depreciationType, setDepreciationType] = useState<'fiscal' | 'corporate'>('fiscal');
   const [showBurnRateDetails, setShowBurnRateDetails] = useState(false);
@@ -2006,29 +2007,46 @@ export default function Dashboard() {
 
                             return (
                                 <div className="grid md:grid-cols-3 gap-4">
-                                    {suggestions.map(([cc, groupAssets]) => (
-                                        <div key={cc} className="bg-white p-3 rounded border border-slate-200 shadow-sm">
-                                            <div className="flex justify-between items-center gap-2">
-                                                <div>
-                                                    <p className="font-medium text-slate-700">{cc}</p>
-                                                    <p className="text-xs text-slate-500">{groupAssets.length} ativos para inventariar</p>
+                                    {suggestions.map(([cc, groupAssets]) => {
+                                        const availableAssets = groupAssets.filter(asset =>
+                                            !schedules.some(schedule =>
+                                                (schedule.status === 'pending' || schedule.status === 'waiting_approval')
+                                                && getScheduleAssetIds(schedule).includes(String(asset.id))
+                                            )
+                                        );
+
+                                        return (
+                                            <div key={cc} className="bg-white p-3 rounded border border-slate-200 shadow-sm">
+                                                <div className="flex justify-between items-center gap-2">
+                                                    <div>
+                                                        <p className="font-medium text-slate-700">{cc}</p>
+                                                        <p className="text-xs text-slate-500">{groupAssets.length} ativos para inventariar</p>
+                                                    </div>
+                                                    <Button
+                                                        size="sm"
+                                                        variant="outline"
+                                                        className="h-8 text-xs shrink-0"
+                                                        disabled={availableAssets.length === 0}
+                                                        onClick={() => {
+                                                            const params = new URLSearchParams({ openSchedule: '1' });
+                                                            availableAssets.forEach(asset => params.append('assetId', String(asset.id)));
+                                                            setLocation(`/inventory?${params.toString()}`);
+                                                        }}
+                                                    >
+                                                        Agendar
+                                                    </Button>
                                                 </div>
-                                                <Button size="sm" variant="outline" className="h-8 text-xs shrink-0" onClick={() => {
-                                                    setShowAssetsModal(true);
-                                                }}>
-                                                    Agendar
-                                                </Button>
+                                                <ul className="mt-2 max-h-40 space-y-1 overflow-y-auto border-t pt-2 text-sm text-slate-600">
+                                                    {groupAssets.map(asset => (
+                                                        <li key={asset.id} className="truncate">
+                                                            {asset.name || "Ativo sem nome"}
+                                                            {asset.assetNumber ? ` (${asset.assetNumber})` : ""}
+                                                        </li>
+                                                    ))}
+                                                </ul>
                                             </div>
-                                            <ul className="mt-2 max-h-40 space-y-1 overflow-y-auto border-t pt-2 text-sm text-slate-600">
-                                                {groupAssets.map(asset => (
-                                                    <li key={asset.id} className="truncate">
-                                                        {asset.name || "Ativo sem nome"}
-                                                        {asset.assetNumber ? ` (${asset.assetNumber})` : ""}
-                                                    </li>
-                                                ))}
-                                            </ul>
-                                        </div>
-                                    ))}
+                                        );
+                                    })}
                                 </div>
                             );
                         })()}
