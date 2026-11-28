@@ -1228,20 +1228,10 @@ export default function Dashboard() {
 
                 <div className="grid md:grid-cols-2 gap-6">
                     <Card>
-                        <CardHeader className="flex flex-row items-center justify-between gap-3 pb-2">
-                            <div className="flex items-center gap-2">
-                                <CardTitle className="text-lg font-semibold text-slate-700">Movimentação de Ativos por Dia (Quantidade)</CardTitle>
-                                <Button
-                                    size="icon"
-                                    variant="outline"
-                                    onClick={() => setIsDailyMovementExpanded(!isDailyMovementExpanded)}
-                                    aria-label={isDailyMovementExpanded ? "Minimizar gráfico" : "Expandir gráfico"}
-                                >
-                                    {isDailyMovementExpanded ? <Minimize size={14} /> : <Maximize size={14} />}
-                                </Button>
-                            </div>
-                            <div className="flex w-full flex-col gap-2">
-                                <div className="flex items-center justify-between gap-2">
+                        <CardHeader className="flex flex-col gap-3 pb-2 sm:flex-row sm:items-start sm:justify-between">
+                            <CardTitle className="text-lg font-semibold text-slate-700">Movimentação de Ativos por Dia (Quantidade)</CardTitle>
+                            <div className="flex w-full flex-col gap-2 sm:w-auto">
+                                <div className="flex flex-wrap items-center gap-1 sm:justify-end">
                                     <span id="daily-movement-period-label" className="text-sm text-slate-500">Período</span>
                                     <Select
                                         value={dailyMovementPeriod}
@@ -1268,6 +1258,14 @@ export default function Dashboard() {
                                             ))}
                                         </SelectContent>
                                     </Select>
+                                    <Button
+                                        size="icon"
+                                        variant="outline"
+                                        onClick={() => setIsDailyMovementExpanded(!isDailyMovementExpanded)}
+                                        aria-label={isDailyMovementExpanded ? "Minimizar gráfico" : "Expandir gráfico"}
+                                    >
+                                        {isDailyMovementExpanded ? <Minimize size={14} /> : <Maximize size={14} />}
+                                    </Button>
                                 </div>
                                 {dailyMovementPeriod === 'custom' && (
                                     <div className="grid grid-cols-2 gap-2">
