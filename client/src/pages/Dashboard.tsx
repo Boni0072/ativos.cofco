@@ -101,6 +101,12 @@ const getDateMonthsAgo = (months: number): Date => {
   return date;
 };
 
+const getDateDaysAgo = (days: number): Date => {
+  const date = new Date();
+  date.setDate(date.getDate() - days);
+  return date;
+};
+
 const getScheduleAssetIds = (schedule: any): string[] => {
   const assetIds = Array.isArray(schedule?.assetIds) ? schedule.assetIds : [];
   const resultAssetIds = Array.isArray(schedule?.results)
@@ -126,7 +132,7 @@ export default function Dashboard() {
   const [showAssetsModal, setShowAssetsModal] = useState(false);
   const [scheduleStatusFilter, setScheduleStatusFilter] = useState<'all' | keyof typeof SCHEDULE_STATUS_LABELS>('all');
   const [inventorySuggestionPeriod, setInventorySuggestionPeriod] = useState('12');
-  const [customInventorySuggestionMonths, setCustomInventorySuggestionMonths] = useState('1');
+  const [customInventorySuggestionDays, setCustomInventorySuggestionDays] = useState('30');
   const [inventorySuggestionAssetClass, setInventorySuggestionAssetClass] = useState('all');
   const [dailyMovementPeriod, setDailyMovementPeriod] = useState<typeof MOVEMENT_PERIOD_OPTIONS[number]['value']>('all');
   const [customMovementStart, setCustomMovementStart] = useState('');
@@ -153,11 +159,10 @@ export default function Dashboard() {
   const [users, setUsers] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
-  const inventorySuggestionPeriodMonths = inventorySuggestionPeriod === 'custom'
-    ? Number(customInventorySuggestionMonths)
-    : Number(inventorySuggestionPeriod);
-  const isInventorySuggestionPeriodValid = Number.isInteger(inventorySuggestionPeriodMonths)
-    && inventorySuggestionPeriodMonths > 0;
+  const customInventorySuggestionDaysValue = Number(customInventorySuggestionDays);
+  const isInventorySuggestionPeriodValid = inventorySuggestionPeriod === 'custom'
+    ? Number.isInteger(customInventorySuggestionDaysValue) && customInventorySuggestionDaysValue > 0
+    : Number.isInteger(Number(inventorySuggestionPeriod)) && Number(inventorySuggestionPeriod) > 0;
 
   useEffect(() => {
     const unsubProjects = onSnapshot(collection(db, "projects"), (snapshot) => {
@@ -1905,17 +1910,17 @@ export default function Dashboard() {
                                         type="number"
                                         min={1}
                                         step={1}
-                                        aria-label="Período personalizado em meses"
+                                        aria-label="Período personalizado em dias"
                                         className="w-24"
-                                        value={customInventorySuggestionMonths}
+                                        value={customInventorySuggestionDays}
                                         onChange={(event) => {
                                             const value = event.target.value;
                                             if (value === '' || /^\d+$/.test(value)) {
-                                                setCustomInventorySuggestionMonths(value);
+                                                setCustomInventorySuggestionDays(value);
                                             }
                                         }}
                                     />
-                                    <span className="text-sm text-slate-600">meses</span>
+                                    <span className="text-sm text-slate-600">dias</span>
                                 </div>
                             )}
                         </div>
@@ -1949,10 +1954,12 @@ export default function Dashboard() {
                     <div className="space-y-2">
                         {(() => {
                             if (!isInventorySuggestionPeriodValid) {
-                                return <p className="text-sm text-red-600">Informe um período personalizado válido em meses.</p>;
+                                return <p className="text-sm text-red-600">Informe um período personalizado válido em dias.</p>;
                             }
 
-                            const cutoffDate = getDateMonthsAgo(inventorySuggestionPeriodMonths);
+                            const cutoffDate = inventorySuggestionPeriod === 'custom'
+                                ? getDateDaysAgo(customInventorySuggestionDaysValue)
+                                : getDateMonthsAgo(Number(inventorySuggestionPeriod));
                             
                             const outdatedAssets = assets?.filter(a => {
                                 // Considera concluídos e que não estão em agendamentos pendentes
