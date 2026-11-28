@@ -1387,7 +1387,7 @@ export default function Dashboard() {
                                 </div>
                             </DialogContent>
                         </Dialog>
-                    )
+                    )}
 
                     <Card>
                         <CardHeader className="pb-2 flex flex-row items-center justify-between space-y-0">
@@ -1445,7 +1445,6 @@ export default function Dashboard() {
                         </CardContent>
                     </Card>
                 </div>
-            )}
             
             <Card className="mt-6">
                 <CardHeader>
