@@ -30,6 +30,7 @@ interface InventorySchedule {
   results?: InventoryResult[];
   approvedBy?: string;
   approvedAt?: string;
+  completedAt?: string;
   createdAt?: string;
 }
 
@@ -298,14 +299,12 @@ export default function ReportsPage() {
 
     // 2. Agrega os dados de todos os agendamentos em uma única lista
     const mainSchedule = relatedSchedules[0];
-    // Usa flatMap para combinar os resultados, garantindo que results exista
-    const allResults = relatedSchedules.flatMap(s => s.results || []);
 
     // Define o schedule a ser usado como base para assinaturas e cabeçalho
     const scheduleForMetadata = mainSchedule;
 
     try {
-      const doc = new jsPDF();
+      const doc = new jsPDF({ orientation: "landscape" });
       let logoData: string | null = null;
       try {
         logoData = await getBase64ImageFromURL("/cofco.png");
@@ -315,6 +314,23 @@ export default function ReportsPage() {
 
       const pageWidth = doc.internal.pageSize.getWidth();
       const pageHeight = doc.internal.pageSize.getHeight();
+
+      const formatDate = (value: any) => {
+        if (!value) return "-";
+        const dateObj = typeof value.toDate === 'function' ? value.toDate() : new Date(value);
+        return dateObj.toLocaleString('pt-BR');
+      };
+
+      const costCenterHeader = scheduleForMetadata.costCenterCodes?.length
+        ? `Centros de Custo: ${scheduleForMetadata.costCenterCodes.join(', ')}`
+        : "";
+      doc.setFontSize(9);
+      const costCenterHeaderLines = costCenterHeader
+        ? doc.splitTextToSize(costCenterHeader, pageWidth - 80)
+        : [];
+      const headerDetailsY = 30;
+      const headerDividerY = Math.max(35, headerDetailsY + (costCenterHeaderLines.length - 1) * 4.5 + 5);
+      const tableStartY = headerDividerY + 5;
 
       const addHeaderAndWatermark = (data: any) => {
         // Watermark
@@ -333,23 +349,19 @@ export default function ReportsPage() {
         }
         doc.setFontSize(16);
         doc.setTextColor(40);
-        doc.text("Relatório de Inventário", pageWidth - 14, 18, { align: 'right' });
+        doc.text("Relatório de Inventário", pageWidth - 14, 24, { align: 'right' });
         doc.setFontSize(9);
         doc.setTextColor(100);
-        doc.text(`Data: ${getLocalDateFromISO(scheduleForMetadata.date).toLocaleDateString('pt-BR')}`, pageWidth - 14, 24, { align: 'right' });
-        
-        if (scheduleForMetadata.costCenterCodes && scheduleForMetadata.costCenterCodes.length > 0) {
-             doc.text(`Centros de Custo: ${scheduleForMetadata.costCenterCodes.join(', ')}`, pageWidth - 14, 29, { align: 'right' });
-        } else {
-             const responsibles = scheduleForMetadata.userIds.map(uid => users.find(u => u.id === uid)?.name).filter(Boolean).join(", ");
-             doc.text(`Responsáveis: ${responsibles}`, pageWidth - 14, 29, { align: 'right' });
+
+        if (costCenterHeaderLines.length > 0) {
+          doc.text(costCenterHeaderLines, pageWidth - 14, headerDetailsY, { align: 'right' });
         }
         
         doc.setDrawColor(200);
-        doc.line(14, 30, pageWidth - 14, 30);
+        doc.line(14, headerDividerY, pageWidth - 14, headerDividerY);
       };
 
-      const tableData = allResults.map(result => {
+      const tableData = relatedSchedules.flatMap(schedule => (schedule.results || []).map(result => {
         const asset = assets.find(a => a.id === result.assetId);
         
         const currentCC = typeof asset?.costCenter === 'object' && asset.costCenter ? (asset.costCenter as any).code : asset?.costCenter;
@@ -363,29 +375,47 @@ export default function ReportsPage() {
           newCC || "-",
           result?.verified ? "Verificado" : "Não Verificado",
           // @ts-ignore - observations might not be in interface but exists in data
-          result?.observations || ""
+          result?.observations || "",
+          getLocalDateFromISO(schedule.date).toLocaleDateString('pt-BR'),
+          formatDate(schedule.completedAt)
         ];
-      });
+      }));
 
       autoTable(doc, {
-        head: [["Nº Ativo", "Plaqueta", "Nome", "CC Anterior", "Novo CC", "Status", "Obs"]],
+        head: [["Nº Ativo", "Plaqueta", "Nome", "CC Anterior", "Novo CC", "Status", "Obs", "Data agendada", "Data realizada"]],
         body: tableData,
-        startY: 35,
+        startY: tableStartY,
         didDrawPage: addHeaderAndWatermark,
-        styles: { fontSize: 8, cellPadding: 3 },
+        styles: { fontSize: 8, cellPadding: 2 },
         headStyles: { fillColor: [22, 163, 74], textColor: 255, fontStyle: 'bold' },
         alternateRowStyles: { fillColor: [240, 253, 244] },
-        margin: { top: 35 }
+        columnStyles: {
+          0: { cellWidth: 23 },
+          1: { cellWidth: 22 },
+          2: { cellWidth: 72 },
+          3: { cellWidth: 22 },
+          4: { cellWidth: 22 },
+          5: { cellWidth: 25 },
+          6: { cellWidth: 28 },
+          7: { cellWidth: 23 },
+          8: { cellWidth: 32 },
+        },
+        margin: { top: tableStartY }
       });
 
       // Signatures
-      const finalY = (doc as any).lastAutoTable.finalY + 40;
+      let finalY = (doc as any).lastAutoTable.finalY + 40;
+      if (finalY + 18 > pageHeight) {
+        doc.addPage();
+        addHeaderAndWatermark({});
+        finalY = 65;
+      }
       
       doc.setDrawColor(0);
       // Linhas de assinatura (3 colunas)
-      doc.line(15, finalY, 65, finalY);   // Solicitante
-      doc.line(80, finalY, 130, finalY);  // Responsável
-      doc.line(145, finalY, 195, finalY); // Aprovador
+      doc.line(17, finalY, 82, finalY);    // Solicitante
+      doc.line(116, finalY, 181, finalY);  // Responsável
+      doc.line(215, finalY, 280, finalY);  // Aprovador
 
       // Assinatura do Solicitante
       // O solicitante no PDF será sempre o usuário logado que está gerando o relatório
@@ -393,7 +423,7 @@ export default function ReportsPage() {
 
       if (requester?.signature && requester.signature.startsWith('data:image')) {
         try {
-          doc.addImage(requester.signature, 'PNG', 20, finalY - 25, 40, 20);
+          doc.addImage(requester.signature, 'PNG', 29.5, finalY - 25, 40, 20);
         } catch (e) { console.warn("Erro ao adicionar assinatura do solicitante", e); }
       }
 
@@ -402,7 +432,7 @@ export default function ReportsPage() {
       const responsible = users.find(u => String(u.id) === String(responsibleId));
       if (responsible?.signature && responsible.signature.startsWith('data:image')) {
         try {
-          doc.addImage(responsible.signature, 'PNG', 85, finalY - 25, 40, 20);
+          doc.addImage(responsible.signature, 'PNG', 128.5, finalY - 25, 40, 20);
         } catch (e) { console.warn("Erro ao adicionar assinatura do responsável", e); }
       }
       
@@ -410,31 +440,25 @@ export default function ReportsPage() {
       const approver = users.find(u => u.name === scheduleForMetadata.approvedBy);
       if (approver?.signature && approver.signature.startsWith('data:image')) {
         try {
-          doc.addImage(approver.signature, 'PNG', 150, finalY - 25, 40, 20);
+          doc.addImage(approver.signature, 'PNG', 227.5, finalY - 25, 40, 20);
         } catch (e) { console.warn("Erro ao adicionar assinatura do aprovador", e); }
       }
       
       doc.setFontSize(9);
       doc.setTextColor(0);
-      doc.text("Solicitante", 40, finalY + 5, { align: 'center' });
-      doc.text("Responsável", 105, finalY + 5, { align: 'center' });
-      doc.text("Aprovador", 170, finalY + 5, { align: 'center' });
-      doc.text(requester?.name || "N/A", 40, finalY + 10, { align: 'center' });
-      doc.text(responsible?.name || "N/A", 105, finalY + 10, { align: 'center' });
-      doc.text(scheduleForMetadata.approvedBy || "N/A", 170, finalY + 10, { align: 'center' });
+      doc.text("Solicitante", 49.5, finalY + 5, { align: 'center' });
+      doc.text("Responsável", 148.5, finalY + 5, { align: 'center' });
+      doc.text("Aprovador", 247.5, finalY + 5, { align: 'center' });
+      doc.text(requester?.name || "N/A", 49.5, finalY + 10, { align: 'center' });
+      doc.text(responsible?.name || "N/A", 148.5, finalY + 10, { align: 'center' });
+      doc.text(scheduleForMetadata.approvedBy || "N/A", 247.5, finalY + 10, { align: 'center' });
 
       doc.setFontSize(7);
       doc.setTextColor(100);
       
-      const formatDate = (d: any) => {
-        if (!d) return "-";
-        const dateObj = d?.toDate ? d.toDate() : new Date(d);
-        return dateObj.toLocaleString('pt-BR');
-      };
-
-      doc.text(formatDate(scheduleForMetadata.createdAt || scheduleForMetadata.date), 40, finalY + 15, { align: 'center' });
-      doc.text(formatDate(scheduleForMetadata.approvedAt), 105, finalY + 15, { align: 'center' });
-      doc.text(formatDate(scheduleForMetadata.approvedAt), 170, finalY + 15, { align: 'center' });
+      doc.text(formatDate(scheduleForMetadata.createdAt || scheduleForMetadata.date), 49.5, finalY + 15, { align: 'center' });
+      doc.text(formatDate(scheduleForMetadata.approvedAt), 148.5, finalY + 15, { align: 'center' });
+      doc.text(formatDate(scheduleForMetadata.approvedAt), 247.5, finalY + 15, { align: 'center' });
 
       doc.save(`relatorio_inventario_${getLocalDateFromISO(scheduleForMetadata.date).toISOString().split('T')[0]}.pdf`);
       toast.success("Relatório PDF gerado com sucesso!");
