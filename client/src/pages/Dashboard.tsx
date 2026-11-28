@@ -6,7 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Loader2, TrendingUp, DollarSign, Package, Activity, BarChart3, ArrowUpRight, AlertTriangle, TrendingDown, Target, Wallet, X, ChevronDown, ChevronRight, Calendar, Clock, FileText, ChevronLeft, Bell, Check, Eye, ArrowRightLeft } from "lucide-react";
+import { Loader2, TrendingUp, DollarSign, Package, Activity, BarChart3, ArrowUpRight, AlertTriangle, TrendingDown, Target, Wallet, X, ChevronDown, ChevronRight, Calendar, Clock, FileText, ChevronLeft, Bell, Check, Eye, ArrowRightLeft, Maximize, Minimize } from "lucide-react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useLocation } from "wouter";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog";
@@ -117,6 +117,7 @@ export default function Dashboard() {
   const [customMovementStart, setCustomMovementStart] = useState('');
   const [customMovementEnd, setCustomMovementEnd] = useState('');
   const [isTablesExpanded, setIsTablesExpanded] = useState(false);
+  const [isDailyMovementExpanded, setIsDailyMovementExpanded] = useState(false);
   const [isAssetsExpanded, setIsAssetsExpanded] = useState(false);
   const [isScheduleAnalysisExpanded, setIsScheduleAnalysisExpanded] = useState(false);
   const [isMovementsExpanded, setIsMovementsExpanded] = useState(false);
@@ -1208,8 +1209,18 @@ export default function Dashboard() {
 
                 <div className="grid md:grid-cols-2 gap-6">
                     <Card>
-                        <CardHeader className="flex flex-col items-start gap-3 pb-2">
-                            <CardTitle className="text-lg font-semibold text-slate-700">Movimentação de Ativos por Dia (Quantidade)</CardTitle>
+                        <CardHeader className="flex flex-row items-center justify-between gap-3 pb-2">
+                            <div className="flex items-center gap-2">
+                                <CardTitle className="text-lg font-semibold text-slate-700">Movimentação de Ativos por Dia (Quantidade)</CardTitle>
+                                <Button
+                                    size="icon"
+                                    variant="outline"
+                                    onClick={() => setIsDailyMovementExpanded(!isDailyMovementExpanded)}
+                                    aria-label={isDailyMovementExpanded ? "Minimizar gráfico" : "Expandir gráfico"}
+                                >
+                                    {isDailyMovementExpanded ? <Minimize size={14} /> : <Maximize size={14} />}
+                                </Button>
+                            </div>
                             <div className="flex w-full flex-col gap-2">
                                 <div className="flex items-center justify-between gap-2">
                                     <span id="daily-movement-period-label" className="text-sm text-slate-500">Período</span>
@@ -1322,6 +1333,61 @@ export default function Dashboard() {
                             </p>
                         </CardContent>
                     </Card>
+
+                    {isDailyMovementExpanded && (
+                        <Dialog open={isDailyMovementExpanded} onOpenChange={setIsDailyMovementExpanded}>
+                            <DialogContent className="sm:max-w-[900px] md:max-w-[1100px] lg:max-w-[1400px] p-0">
+                                <DialogHeader className="p-4 bg-slate-50 border-b">
+                                    <div className="flex flex-row items-center justify-between gap-2">
+                                        <DialogTitle className="text-lg font-semibold text-slate-700">
+                                            Movimentação de Ativos por Dia (Quantidade)
+                                        </DialogTitle>
+                                        <Button
+                                            size="icon"
+                                            variant="outline"
+                                            onClick={() => setIsDailyMovementExpanded(false)}
+                                            aria-label="Fechar visualização expandida"
+                                        >
+                                            <X size={16} />
+                                        </Button>
+                                    </div>
+                                </DialogHeader>
+                                <div className="p-4">
+                                    <div className="h-[500px] w-full">
+                                        <ResponsiveContainer width="100%" height="100%">
+                                            <LineChart
+                                                data={filteredDailyMovementData}
+                                                margin={{ top: 20, right: 25, left: 0, bottom: 55 }}
+                                            >
+                                                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
+                                                <XAxis
+                                                    dataKey="name"
+                                                    angle={-45}
+                                                    textAnchor="end"
+                                                    interval="preserveStartEnd"
+                                                    tick={{ fill: '#64748b', fontSize: 10 }}
+                                                    height={70}
+                                                />
+                                                <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 10, fill: '#64748b' }} allowDecimals={false} />
+                                                <RechartsTooltip formatter={(val: number) => `${val} movimentações`} />
+                                                <Line
+                                                    type="monotone"
+                                                    dataKey="movementCount"
+                                                    name="Movimentações"
+                                                    stroke="#6366f1"
+                                                    strokeWidth={3}
+                                                    dot={{ r: 3, fill: '#6366f1', strokeWidth: 0 }}
+                                                    activeDot={{ r: 6, cursor: 'pointer' }}
+                                                >
+                                                    <LabelList dataKey="movementCount" position="top" offset={8} formatter={(val: number) => val > 0 ? val : ''} style={{ fontSize: 11, fontWeight: 600, fill: '#4338ca' }} />
+                                                </Line>
+                                            </LineChart>
+                                        </ResponsiveContainer>
+                                    </div>
+                                </div>
+                            </DialogContent>
+                        </Dialog>
+                    )
 
                     <Card>
                         <CardHeader className="pb-2 flex flex-row items-center justify-between space-y-0">
