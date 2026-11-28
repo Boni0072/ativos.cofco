@@ -199,6 +199,7 @@ export default function ReportsPage() {
   }, [completedSchedules]);
 
   const [expandedDates, setExpandedDates] = useState<Record<string, boolean>>({});
+  const [expandedUsers, setExpandedUsers] = useState<Record<string, boolean>>({});
 
   const toggleDate = (date: string) => {
     setExpandedDates(prev => ({
@@ -207,10 +208,32 @@ export default function ReportsPage() {
     }));
   };
 
+  const toggleUser = (date: string, userKey: string) => {
+    setExpandedUsers(prev => ({
+      ...prev,
+      [`${date}__${userKey}`]: !prev[`${date}__${userKey}`]
+    }));
+  };
+
   useEffect(() => {
     if (schedulesByDate.length > 0 && Object.keys(expandedDates).length === 0) {
       setExpandedDates({ [schedulesByDate[0][0]]: true });
     }
+  }, [schedulesByDate]);
+
+  // Subagrupa os schedules concluídos de cada dia pelo responsável (userIds)
+  const schedulesByDateAndUser = useMemo(() => {
+    return schedulesByDate.map(([date, daySchedules]) => {
+      const groups: Record<string, InventorySchedule[]> = {};
+      daySchedules.forEach(schedule => {
+        const userKey = [...schedule.userIds].sort().join(',');
+        if (!groups[userKey]) {
+          groups[userKey] = [];
+        }
+        groups[userKey].push(schedule);
+      });
+      return [date, Object.entries(groups)] as [string, [string, InventorySchedule[]][]];
+    });
   }, [schedulesByDate]);
 
   const handleExportStatusHistory = () => {
@@ -572,90 +595,114 @@ export default function ReportsPage() {
             </div>
           ) : (
             <div className="space-y-4">
-              {schedulesByDate.map(([date, daySchedules]) => (
-                <div key={date} className="border rounded-md overflow-hidden">
-                  <div 
-                    className="bg-slate-100 p-3 flex items-center justify-between cursor-pointer hover:bg-slate-200 transition-colors"
-                    onClick={() => toggleDate(date)}
-                  >
-                    <div className="flex items-center gap-2 font-medium text-slate-700 text-lg">
-                      {expandedDates[date] ? <ChevronDown className="h-5 w-5" /> : <ChevronRight className="h-5 w-5" />}
-                      <CalendarIcon className="h-5 w-5 text-slate-500" />
-                      <span className="capitalize">
-                        {new Date(date + 'T12:00:00').toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' })}
-                      </span>
-                      <span className="text-sm font-normal text-muted-foreground ml-2 bg-white px-2 py-0.5 rounded-full border">
-                        {daySchedules.length} {daySchedules.length === 1 ? 'inventário' : 'inventários'}
-                      </span>
+              {schedulesByDateAndUser.map(([date, userGroups]) => {
+                const daySchedules = userGroups.flatMap(([, schedules]) => schedules);
+                return (
+                  <div key={date} className="border rounded-md overflow-hidden">
+                    <div 
+                      className="bg-slate-100 p-3 flex items-center justify-between cursor-pointer hover:bg-slate-200 transition-colors"
+                      onClick={() => toggleDate(date)}
+                    >
+                      <div className="flex items-center gap-2 font-medium text-slate-700 text-lg">
+                        {expandedDates[date] ? <ChevronDown className="h-5 w-5" /> : <ChevronRight className="h-5 w-5" />}
+                        <CalendarIcon className="h-5 w-5 text-slate-500" />
+                        <span className="capitalize">
+                          {new Date(date + 'T12:00:00').toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' })}
+                        </span>
+                        <span className="text-sm font-normal text-muted-foreground ml-2 bg-white px-2 py-0.5 rounded-full border">
+                          {daySchedules.length} {daySchedules.length === 1 ? 'inventário' : 'inventários'}
+                        </span>
+                      </div>
                     </div>
-                  </div>
-                  
-                  {expandedDates[date] && (
-                    <div className="border-t">
-                      <Table className="text-lg">
-                        <TableHeader>
-                          <TableRow>
-                            <TableHead className="text-lg">Ativo</TableHead>
-                            <TableHead className="text-lg">Nome</TableHead>
-                            <TableHead className="text-lg">CC Anterior</TableHead>
-                            <TableHead className="text-lg">Novo CC</TableHead>
-                            <TableHead className="text-right text-lg">Status</TableHead>
-                          </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                          {daySchedules.map(schedule => (
-                            <React.Fragment key={schedule.id}>
-                              <TableRow className="bg-slate-50/50 hover:bg-slate-100">
-                                <TableCell colSpan={5} className="py-3">
-                                  <div className="flex justify-between items-center">
-                                    <div className="flex items-center gap-4 text-base">
-                                      <div className="flex items-center gap-2 text-slate-600">
-                                        <User className="w-5 h-5" />
-                                        <span className="font-medium">Responsáveis:</span>
-                                        {schedule.userIds.map(uid => users?.find(u => u.id === uid)?.name).filter(Boolean).join(", ")}
-                                      </div>
-                                    </div>
-                                    <Button variant="outline" size="sm" onClick={() => handleExportReport(schedule)} className="h-8 text-sm bg-white border-slate-300 hover:bg-slate-50 text-slate-700">
-                                      <Download className="w-4 h-4 mr-2" />
-                                      Exportar PDF
-                                    </Button>
-                                  </div>
-                                </TableCell>
-                              </TableRow>
-                              {schedule.assetIds.map(id => {
-                                const asset = assets?.find(a => a.id === id);
-                                const result = schedule.results?.find(r => r.assetId === id);
-                                const currentCC = typeof asset?.costCenter === 'object' && asset.costCenter ? (asset.costCenter as any).code : asset?.costCenter;
-                                return (
-                                  <TableRow key={id} className="hover:bg-slate-50/50">
-                                    <TableCell className="font-mono text-base pl-6">{asset?.assetNumber}</TableCell>
-                                    <TableCell className="text-lg">{asset?.name}</TableCell>
-                                    <TableCell className="text-muted-foreground text-lg">{currentCC || "-"}</TableCell>
-                                    <TableCell className={`text-lg ${result?.newCostCenter !== currentCC ? "text-orange-600 font-bold" : ""}`}>
-                                      {result?.newCostCenter || currentCC || "-"}
-                                    </TableCell>
-                                    <TableCell className="text-right">
-                                        {result?.verified ? (
-                                            <span className="inline-flex items-center px-2 py-0.5 rounded text-sm font-medium bg-green-100 text-green-800">
+                    
+                    {expandedDates[date] && (
+                    <div className="border-t space-y-2">
+                      {userGroups.map(([userKey, userSchedules]) => {
+                        const responsavelNames = userSchedules[0]?.userIds
+                          .map(uid => users?.find(u => u.id === uid)?.name)
+                          .filter(Boolean)
+                          .join(", ") || "Sem responsável";
+                        const userGroupKey = `${date}__${userKey}`;
+                        const seenAssetIds = new Set<string>();
+                        const groupedAssets = userSchedules.flatMap(schedule =>
+                          schedule.assetIds.map(id => ({ id, schedule }))
+                        ).filter(({ id }) => {
+                          if (seenAssetIds.has(String(id))) return false;
+                          seenAssetIds.add(String(id));
+                          return true;
+                        });
+                        return (
+                          <div key={userKey} className="border border-slate-200 rounded-lg overflow-hidden">
+                            <div 
+                              className="bg-slate-50 p-2 flex items-center justify-between cursor-pointer hover:bg-slate-100 transition-colors"
+                              onClick={() => toggleUser(date, userKey)}
+                            >
+                              <div className="flex items-center gap-2">
+                                <div className="flex flex-col items-start gap-1">
+                                  <span className="font-medium text-slate-700 text-sm">{responsavelNames}</span>
+                                  <span className="text-xs font-normal text-muted-foreground">
+                                    {userSchedules.length} {userSchedules.length === 1 ? 'inventário' : 'inventários'}
+                                  </span>
+                                </div>
+                                <Button variant="outline" size="sm" onClick={() => handleExportReport(userSchedules[0])} className="h-9 text-sm bg-white border-slate-300 hover:bg-slate-50 text-slate-700">
+                                  <Download className="w-4 h-4 mr-2" />
+                                  Exportar PDF
+                                </Button>
+                              </div>
+                              <User className="w-4 h-4 text-slate-500 ml-3" />
+                              {expandedUsers[userGroupKey] ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+                            </div>
+                            {expandedUsers[userGroupKey] && (
+                              <div className="border-t">
+                                <Table className="text-sm">
+                                  <TableHeader>
+                                    <TableRow>
+                                      <TableHead className="text-sm">Ativo</TableHead>
+                                      <TableHead className="text-sm">Nome</TableHead>
+                                      <TableHead className="text-sm">CC Anterior</TableHead>
+                                      <TableHead className="text-sm">Novo CC</TableHead>
+                                      <TableHead className="text-right text-sm">Status</TableHead>
+                                    </TableRow>
+                                  </TableHeader>
+                                  <TableBody>
+                                    {groupedAssets.map(({ id, schedule }) => {
+                                      const asset = assets?.find(a => a.id === id);
+                                      const result = schedule.results?.find(r => r.assetId === id);
+                                      const currentCC = typeof asset?.costCenter === 'object' && asset.costCenter ? (asset.costCenter as any).code : asset?.costCenter;
+                                      return (
+                                        <TableRow key={String(id)} className="hover:bg-slate-50/50">
+                                          <TableCell className="font-mono text-base pl-6">{asset?.assetNumber}</TableCell>
+                                          <TableCell className="text-lg">{asset?.name}</TableCell>
+                                          <TableCell className="text-muted-foreground text-lg">{currentCC || "-"}</TableCell>
+                                          <TableCell className={`text-lg ${result?.newCostCenter !== currentCC ? "text-orange-600 font-bold" : ""}`}>
+                                            {result?.newCostCenter || currentCC || "-"}
+                                          </TableCell>
+                                          <TableCell className="text-right">
+                                            {result?.verified ? (
+                                              <span className="inline-flex items-center px-2 py-0.5 rounded text-sm font-medium bg-green-100 text-green-800">
                                                 Verificado
-                                            </span>
-                                        ) : (
-                                            <span className="text-muted-foreground text-sm">Pendente</span>
-                                        )}
-                                    </TableCell>
-                                  </TableRow>
-                                );
-                              })}
-                            </React.Fragment>
-                          ))}
-                        </TableBody>
-                      </Table>
+                                              </span>
+                                            ) : (
+                                              <span className="text-muted-foreground text-sm">Pendente</span>
+                                            )}
+                                          </TableCell>
+                                        </TableRow>
+                                      );
+                                    })}
+                                </TableBody>
+                              </Table>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                     </div>
                   )}
-                </div>
-              ))}
             </div>
           )}
+        )}
+      </div>
+        )}
         </CardContent>
       </Card>
       </div>
