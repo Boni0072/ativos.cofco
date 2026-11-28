@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from "react";
+import { Fragment, useState, useMemo, useEffect } from "react";
 import { db } from "@/lib/firebase";
 import { collection, onSnapshot, updateDoc, doc } from "firebase/firestore";
 import { ResponsiveContainer, RadarChart, PolarGrid, PolarAngleAxis, PolarRadiusAxis, Radar, Tooltip as RechartsTooltip, PieChart, Pie, Cell, Legend, BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, LabelList, Mail } from 'recharts';
@@ -121,6 +121,7 @@ export default function Dashboard() {
   const [isAssetsExpanded, setIsAssetsExpanded] = useState(false);
   const [isScheduleAnalysisExpanded, setIsScheduleAnalysisExpanded] = useState(false);
   const [isMovementsExpanded, setIsMovementsExpanded] = useState(false);
+  const [expandedRecentMovementTypes, setExpandedRecentMovementTypes] = useState<Record<string, boolean>>({});
   const [depreciationModalData, setDepreciationModalData] = useState<any | null>(null);
   const [selectedMonthDrilldown, setSelectedMonthDrilldown] = useState<{ monthIndex: number, year: number, schedules: any[] } | null>(null);
   const [selectedDayDrilldown, setSelectedDayDrilldown] = useState<{ day: number, schedules: any[] } | null>(null);
@@ -643,6 +644,24 @@ export default function Dashboard() {
 
     return { stats, performanceData, recentMovements };
   }, [movements, costCenters, assets, expenses]);
+
+  const recentMovementGroups = useMemo(() => {
+    const groups = new Map<string, { label: string; movements: any[] }>();
+
+    movementAnalysis?.recentMovements.forEach(movement => {
+      const key = String(movement.type || "unknown");
+      const label = MOVEMENT_TYPES.find(type => type.value === key)?.label || "Outros";
+      const group = groups.get(key);
+
+      if (group) {
+        group.movements.push(movement);
+      } else {
+        groups.set(key, { label, movements: [movement] });
+      }
+    });
+
+    return Array.from(groups.entries()).map(([key, group]) => ({ key, ...group }));
+  }, [movementAnalysis]);
 
   const dailyMovementData = useMemo(() => {
     const dailyData = new Map<string, {
@@ -1456,41 +1475,66 @@ export default function Dashboard() {
                                 <TableRow>
                                     <TableHead>Data</TableHead>
                                     <TableHead>Ativo</TableHead>
-                                    <TableHead>Tipo</TableHead>
                                     <TableHead>Origem</TableHead>
                                     <TableHead>Destino</TableHead>
                                     <TableHead>Status</TableHead>
                                 </TableRow>
                             </TableHeader>
                             <TableBody>
-                                {movementAnalysis.recentMovements.map(m => {
-                                    const origin = m.originProjectId ? `Obra: ${getProjectName(m.originProjectId)}` : m.originCostCenter ? `CC: ${getCostCenterName(m.originCostCenter)}` : "-";
-                                    let destination = "-";
-                                    if (m.type === "transfer_project") destination = `Obra: ${getProjectName(m.destinationProjectId)}`;
-                                    else if (m.type === "transfer_cost_center") destination = `CC: ${getCostCenterName(m.destinationCostCenter)}`;
-                                    else if (m.movementCategory?.includes("write_off")) destination = "Baixa";
+                                {recentMovementGroups.map(group => {
+                                    const isExpanded = Boolean(expandedRecentMovementTypes[group.key]);
 
                                     return (
-                                        <TableRow key={m.id}>
-                                            <TableCell>{parseDate(m.date).toLocaleDateString('pt-BR')}</TableCell>
-                                            <TableCell>
-                                                <div className="font-medium">{m.assetName}</div>
-                                                <div className="text-xs text-muted-foreground">{m.assetNumber}</div>
-                                            </TableCell>
-                                            <TableCell>{MOVEMENT_TYPES.find(t => t.value === m.type)?.label || m.type}</TableCell>
-                                            <TableCell>{origin}</TableCell>
-                                            <TableCell>{destination}</TableCell>
-                                            <TableCell>
-                                                <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${
-                                                    m.status === 'completed' ? 'bg-green-100 text-green-800' :
-                                                    m.status === 'pending_approval' ? 'bg-yellow-100 text-yellow-800' :
-                                                    m.status === 'rejected' ? 'bg-red-100 text-red-800' :
-                                                    'bg-gray-100 text-gray-800'
-                                                }`}>
-                                                    {statusLabels[m.status] || m.status}
-                                                </span>
-                                            </TableCell>
-                                        </TableRow>
+                                        <Fragment key={group.key}>
+                                            <TableRow className="bg-slate-100 hover:bg-slate-200">
+                                                <TableCell colSpan={5} className="py-2">
+                                                    <button
+                                                        type="button"
+                                                        className="flex w-full items-center gap-2 text-left font-semibold"
+                                                        aria-expanded={isExpanded}
+                                                        onClick={() => setExpandedRecentMovementTypes(previous => ({
+                                                            ...previous,
+                                                            [group.key]: !previous[group.key]
+                                                        }))}
+                                                    >
+                                                        {isExpanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+                                                        <span>{group.label}</span>
+                                                        <span className="text-sm font-normal text-muted-foreground">
+                                                            ({group.movements.length} {group.movements.length === 1 ? "movimentação" : "movimentações"})
+                                                        </span>
+                                                    </button>
+                                                </TableCell>
+                                            </TableRow>
+                                            {isExpanded && group.movements.map(m => {
+                                                const origin = m.originProjectId ? `Obra: ${getProjectName(m.originProjectId)}` : m.originCostCenter ? `CC: ${getCostCenterName(m.originCostCenter)}` : "-";
+                                                let destination = "-";
+                                                if (m.type === "transfer_project") destination = `Obra: ${getProjectName(m.destinationProjectId)}`;
+                                                else if (m.type === "transfer_cost_center") destination = `CC: ${getCostCenterName(m.destinationCostCenter)}`;
+                                                else if (m.movementCategory?.includes("write_off")) destination = "Baixa";
+
+                                                return (
+                                                    <TableRow key={m.id}>
+                                                        <TableCell>{parseDate(m.date).toLocaleDateString('pt-BR')}</TableCell>
+                                                        <TableCell>
+                                                            <div className="font-medium">{m.assetName}</div>
+                                                            <div className="text-xs text-muted-foreground">{m.assetNumber}</div>
+                                                        </TableCell>
+                                                        <TableCell>{origin}</TableCell>
+                                                        <TableCell>{destination}</TableCell>
+                                                        <TableCell>
+                                                            <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${
+                                                                m.status === 'completed' ? 'bg-green-100 text-green-800' :
+                                                                m.status === 'pending_approval' ? 'bg-yellow-100 text-yellow-800' :
+                                                                m.status === 'rejected' ? 'bg-red-100 text-red-800' :
+                                                                'bg-gray-100 text-gray-800'
+                                                            }`}>
+                                                                {statusLabels[m.status] || m.status}
+                                                            </span>
+                                                        </TableCell>
+                                                    </TableRow>
+                                                );
+                                            })}
+                                        </Fragment>
                                     );
                                 })}
                             </TableBody>
