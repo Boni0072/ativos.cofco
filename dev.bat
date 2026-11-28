@@ -1,3 +1,3 @@
 @echo off
-cd /d "%~dp0Ativos_Oba"
+cd /d "%~dp0"
 yarn dev

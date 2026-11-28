@@ -108,3 +108,8 @@ temp/
 Ativos_Oba/
 .vercel
 .env*
+
+# Browser automation and generated downloads
+puppeteer_data/
+temp_downloads/
+.manus-logs/
