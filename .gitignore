@@ -106,3 +106,5 @@ temp/
 *.sqlite
 *.sqlite3
 Ativos_Oba/
+.vercel
+.env*
