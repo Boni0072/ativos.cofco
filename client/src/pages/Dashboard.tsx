@@ -107,6 +107,14 @@ const getDateDaysAgo = (days: number): Date => {
   return date;
 };
 
+const getInventoryCompletionDate = (schedule: any): Date | null => {
+  const value = schedule?.completedAt || schedule?.approvedAt || schedule?.date;
+  if (!value) return null;
+
+  const date = parseDate(value);
+  return Number.isFinite(date.getTime()) ? date : null;
+};
+
 const getScheduleAssetIds = (schedule: any): string[] => {
   const assetIds = Array.isArray(schedule?.assetIds) ? schedule.assetIds : [];
   const resultAssetIds = Array.isArray(schedule?.results)
@@ -1962,24 +1970,22 @@ export default function Dashboard() {
                                 : getDateMonthsAgo(Number(inventorySuggestionPeriod));
                             
                             const outdatedAssets = assets?.filter(a => {
-                                // Considera concluídos e que não estão em agendamentos pendentes
-                                if (a.status !== 'concluido') return false;
+                                if (a.status === 'baixado') return false;
                                 if (inventorySuggestionAssetClass !== 'all' && a.assetClass !== inventorySuggestionAssetClass) return false;
                                 const assetId = String(a.id);
-                                const isScheduled = schedules.some(s =>
-                                    s.status !== 'completed' && getScheduleAssetIds(s).includes(assetId)
-                                );
-                                if (isScheduled) return false;
 
-                                // Verifica última data de inventário
                                 const lastInventory = schedules
                                     .filter(s =>
                                         s.status === 'completed' && getScheduleAssetIds(s).includes(assetId)
                                     )
-                                    .sort((a, b) => parseDate(b.date).getTime() - parseDate(a.date).getTime())[0];
+                                    .sort((a, b) =>
+                                        (getInventoryCompletionDate(b)?.getTime() ?? 0)
+                                        - (getInventoryCompletionDate(a)?.getTime() ?? 0)
+                                    )[0];
                                 
-                                if (!lastInventory) return true; // Nunca inventariado
-                                return parseDate(lastInventory.date) < cutoffDate;
+                                if (!lastInventory) return true;
+                                const lastInventoryDate = getInventoryCompletionDate(lastInventory);
+                                return !lastInventoryDate || lastInventoryDate < cutoffDate;
                             }) || [];
 
                             if (outdatedAssets.length === 0) {
@@ -2005,7 +2011,7 @@ export default function Dashboard() {
                                             <div className="flex justify-between items-center gap-2">
                                                 <div>
                                                     <p className="font-medium text-slate-700">{cc}</p>
-                                                    <p className="text-xs text-slate-500">{groupAssets.length} ativos pendentes</p>
+                                                    <p className="text-xs text-slate-500">{groupAssets.length} ativos para inventariar</p>
                                                 </div>
                                                 <Button size="sm" variant="outline" className="h-8 text-xs shrink-0" onClick={() => {
                                                     setShowAssetsModal(true);
