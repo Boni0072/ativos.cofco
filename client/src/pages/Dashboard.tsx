@@ -1445,9 +1445,10 @@ export default function Dashboard() {
                         </CardContent>
                     </Card>
                 </div>
-
-                <Card className="mt-6">
-                    <CardHeader>
+            )}
+            
+            <Card className="mt-6">
+                <CardHeader>
                         <CardTitle className="text-lg font-semibold text-slate-700">Movimentações Recentes</CardTitle>
                     </CardHeader>
                     <CardContent>
