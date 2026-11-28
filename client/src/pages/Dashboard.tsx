@@ -125,7 +125,9 @@ export default function Dashboard() {
   const [showBurnRateDetails, setShowBurnRateDetails] = useState(false);
   const [showAssetsModal, setShowAssetsModal] = useState(false);
   const [scheduleStatusFilter, setScheduleStatusFilter] = useState<'all' | keyof typeof SCHEDULE_STATUS_LABELS>('all');
-  const [inventorySuggestionPeriodMonths, setInventorySuggestionPeriodMonths] = useState<number>(12);
+  const [inventorySuggestionPeriod, setInventorySuggestionPeriod] = useState('12');
+  const [customInventorySuggestionMonths, setCustomInventorySuggestionMonths] = useState('1');
+  const [inventorySuggestionAssetClass, setInventorySuggestionAssetClass] = useState('all');
   const [dailyMovementPeriod, setDailyMovementPeriod] = useState<typeof MOVEMENT_PERIOD_OPTIONS[number]['value']>('all');
   const [customMovementStart, setCustomMovementStart] = useState('');
   const [customMovementEnd, setCustomMovementEnd] = useState('');
@@ -150,6 +152,12 @@ export default function Dashboard() {
   const [assetClasses, setAssetClasses] = useState<any[]>([]);
   const [users, setUsers] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+
+  const inventorySuggestionPeriodMonths = inventorySuggestionPeriod === 'custom'
+    ? Number(customInventorySuggestionMonths)
+    : Number(inventorySuggestionPeriod);
+  const isInventorySuggestionPeriodValid = Number.isInteger(inventorySuggestionPeriodMonths)
+    && inventorySuggestionPeriodMonths > 0;
 
   useEffect(() => {
     const unsubProjects = onSnapshot(collection(db, "projects"), (snapshot) => {
@@ -1867,38 +1875,89 @@ export default function Dashboard() {
                         <Clock className="h-5 w-5 text-slate-500" />
                         Sugestões de Cronograma
                     </CardTitle>
-                    <div className="flex flex-wrap items-center gap-2">
-                        <span id="inventory-suggestion-period-label" className="text-sm text-slate-600">
-                            Sem inventário há mais de
-                        </span>
-                        <Select
-                            value={String(inventorySuggestionPeriodMonths)}
-                            onValueChange={(value) => setInventorySuggestionPeriodMonths(Number(value))}
-                        >
-                            <SelectTrigger
-                                aria-labelledby="inventory-suggestion-period-label"
-                                className="w-[130px]"
+                    <div className="flex flex-wrap items-center gap-3">
+                        <div className="flex flex-wrap items-center gap-2">
+                            <span id="inventory-suggestion-period-label" className="text-sm text-slate-600">
+                                Sem inventário há mais de
+                            </span>
+                            <Select
+                                value={inventorySuggestionPeriod}
+                                onValueChange={setInventorySuggestionPeriod}
                             >
-                                <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                                {INVENTORY_SUGGESTION_PERIODS.map(months => (
-                                    <SelectItem key={months} value={String(months)}>
-                                        {months === 12 ? "1 ano" : months === 24 ? "2 anos" : `${months} ${months === 1 ? "mês" : "meses"}`}
-                                    </SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
+                                <SelectTrigger
+                                    aria-labelledby="inventory-suggestion-period-label"
+                                    className="w-[130px]"
+                                >
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    {INVENTORY_SUGGESTION_PERIODS.map(months => (
+                                        <SelectItem key={months} value={String(months)}>
+                                            {months === 12 ? "1 ano" : months === 24 ? "2 anos" : `${months} ${months === 1 ? "mês" : "meses"}`}
+                                        </SelectItem>
+                                    ))}
+                                    <SelectItem value="custom">Personalizado</SelectItem>
+                                </SelectContent>
+                            </Select>
+                            {inventorySuggestionPeriod === 'custom' && (
+                                <div className="flex items-center gap-2">
+                                    <Input
+                                        type="number"
+                                        min={1}
+                                        step={1}
+                                        aria-label="Período personalizado em meses"
+                                        className="w-24"
+                                        value={customInventorySuggestionMonths}
+                                        onChange={(event) => {
+                                            const value = event.target.value;
+                                            if (value === '' || /^\d+$/.test(value)) {
+                                                setCustomInventorySuggestionMonths(value);
+                                            }
+                                        }}
+                                    />
+                                    <span className="text-sm text-slate-600">meses</span>
+                                </div>
+                            )}
+                        </div>
+                        <div className="flex items-center gap-2">
+                            <span id="inventory-suggestion-class-label" className="text-sm text-slate-600">
+                                Classe do ativo
+                            </span>
+                            <Select
+                                value={inventorySuggestionAssetClass}
+                                onValueChange={setInventorySuggestionAssetClass}
+                            >
+                                <SelectTrigger
+                                    aria-labelledby="inventory-suggestion-class-label"
+                                    className="w-[160px]"
+                                >
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="all">Todas as classes</SelectItem>
+                                    {assetClasses.map(assetClass => (
+                                        <SelectItem key={assetClass.id} value={assetClass.name}>
+                                            {assetClass.name}
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        </div>
                     </div>
                 </CardHeader>
                 <CardContent>
                     <div className="space-y-2">
                         {(() => {
+                            if (!isInventorySuggestionPeriodValid) {
+                                return <p className="text-sm text-red-600">Informe um período personalizado válido em meses.</p>;
+                            }
+
                             const cutoffDate = getDateMonthsAgo(inventorySuggestionPeriodMonths);
                             
                             const outdatedAssets = assets?.filter(a => {
                                 // Considera concluídos e que não estão em agendamentos pendentes
                                 if (a.status !== 'concluido') return false;
+                                if (inventorySuggestionAssetClass !== 'all' && a.assetClass !== inventorySuggestionAssetClass) return false;
                                 const assetId = String(a.id);
                                 const isScheduled = schedules.some(s =>
                                     s.status !== 'completed' && getScheduleAssetIds(s).includes(assetId)
