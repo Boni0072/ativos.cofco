@@ -4,6 +4,14 @@ import ErrorBoundary from "./components/ErrorBoundary";
 import App from "./components/App";
 import "./index.css";
 
+if (import.meta.env.PROD && "serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js").catch((error: unknown) => {
+      console.error("Falha ao registrar o service worker do PWA.", error);
+    });
+  });
+}
+
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
