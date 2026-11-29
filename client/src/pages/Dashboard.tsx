@@ -135,7 +135,6 @@ const getMovementDayKey = (value: any): string | null => {
 export default function Dashboard() {
   const { user } = useAuth();
   const [, setLocation] = useLocation();
-  const [viewMode, setViewMode] = useState<'assets'>('assets');
   const [depreciationType, setDepreciationType] = useState<'fiscal' | 'corporate'>('fiscal');
   const [showBurnRateDetails, setShowBurnRateDetails] = useState(false);
   const [showAssetsModal, setShowAssetsModal] = useState(false);
@@ -1084,20 +1083,6 @@ export default function Dashboard() {
   return (
     <div className="space-y-8">
       <div className="flex items-center gap-4">
-        <Button 
-          variant="outline" 
-          onClick={() => setViewMode(prev => (prev === 'budget' ? 'assets' : 'budget'))}
-          className="p-2 h-auto rounded-full transition-all duration-300 hover:shadow-md group border-slate-200 hover:border-blue-300 hover:bg-blue-50/30"
-          title="Alternar Visão (Budget -> Ativos)"
-        >
-          <div className="animate-bounce">
-            <img 
-              src="/cofco.png" 
-              alt="Alternar Visão" 
-              className={`w-24 h-24 transition-all duration-700 ease-in-out group-hover:scale-110 drop-shadow-lg object-contain ${viewMode !== 'assets' ? 'rotate-[360deg]' : 'rotate-0'}`} 
-            />
-          </div>
-        </Button>
         <h1 className="text-3xl font-bold text-slate-700">
           Dashboard: Gestão de Ativos
         </h1>
@@ -1105,7 +1090,6 @@ export default function Dashboard() {
 
 
       {/* Seção Imobilizado */}
-      {viewMode === 'assets' && (
       <div className="space-y-4 animate-in fade-in duration-500">
         <div className="flex items-center justify-between">
             <div 
@@ -2286,7 +2270,6 @@ export default function Dashboard() {
         </DialogContent>
       </Dialog>
       </div>
-      )}
 
     </div>
   );

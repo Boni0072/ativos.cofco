@@ -481,6 +481,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
                 <Menu size={24} className="text-slate-700" />
               </button>
             )}
+            <img src="/cofco.png" alt="COFCO" className="h-10 w-10 object-contain" />
             <h1 className="text-2xl font-bold text-slate-700">Sistema de Gestão de Inventário</h1>
           </div>
           <div className="flex items-center gap-4">
