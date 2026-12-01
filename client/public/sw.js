@@ -58,6 +58,61 @@ self.addEventListener("activate", (event) => {
   );
 });
 
+self.addEventListener("push", (event) => {
+  if (!event.data) return;
+
+  let payload;
+  try {
+    payload = event.data.json();
+  } catch (error) {
+    console.error("Mensagem push inválida.", error);
+    return;
+  }
+
+  const data = payload.data ?? payload;
+  const notification = payload.notification ?? {};
+  const title = data.title ?? notification.title ?? "Obra360";
+  const body = data.body ?? notification.body ?? "";
+  const targetUrl = new URL(data.url ?? "/notifications", self.location.origin);
+  const url =
+    targetUrl.origin === self.location.origin
+      ? targetUrl.href
+      : new URL("/notifications", self.location.origin).href;
+
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body,
+      icon: "/pwa-192.png",
+      badge: "/pwa-192.png",
+      data: { url },
+    }),
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const targetUrl = event.notification.data?.url;
+  const url = new URL(targetUrl ?? "/notifications", self.location.origin);
+  const safeUrl =
+    url.origin === self.location.origin
+      ? url.href
+      : new URL("/notifications", self.location.origin).href;
+
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(
+      async (clients) => {
+        for (const client of clients) {
+          if (client.url.startsWith(self.location.origin) && "focus" in client) {
+            await client.navigate(safeUrl);
+            return client.focus();
+          }
+        }
+        return self.clients.openWindow(safeUrl);
+      },
+    ),
+  );
+});
+
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   const url = new URL(request.url);

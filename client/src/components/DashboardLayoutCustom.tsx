@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { toast } from "sonner";
 import { playSuccessSound } from "@/lib/utils";
+import PushNotificationPrompt from "@/components/PushNotificationPrompt";
 
 interface DashboardLayoutProps {
   children: React.ReactNode;
@@ -48,14 +49,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
     if (authUser) {
       setUser(authUser);
     } else {
-      const storedUser = localStorage.getItem("obras_user");
-      if (storedUser) {
-        try {
-          setUser(JSON.parse(storedUser));
-        } catch (e) {
-          console.error("Erro ao recuperar usuário do storage", e);
-        }
-      }
+      setUser(null);
     }
   }, [authUser]);
 
@@ -516,6 +510,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
 
         {/* Content Area */}
         <main className="flex-1 overflow-auto bg-gray-50">
+          <PushNotificationPrompt />
           <div className="p-6">
             {children}
           </div>

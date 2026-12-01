@@ -18,11 +18,20 @@ Sistema para gestão financeira e física de obras, com foco em controle de Cape
 - **Backend**: Node.js, Express, tRPC
 - **Banco de Dados**: Firebase Firestore
 
-## Como rodar
+## Desenvolvimento local
 
-1. Instale as dependências: `npm install` ou `yarn`
-2. Copie o arquivo `.env.example` para um novo arquivo chamado `.env` na raiz do projeto.
-3. Abra o arquivo `.env` e preencha a variável `FIREBASE_SERVICE_ACCOUNT_KEY` com a sua chave de serviço do Firebase. As instruções detalhadas estão no próprio arquivo.
-4. Inicie o servidor de desenvolvimento: `npm run dev`
+1. Instale as dependências do aplicativo com `yarn`.
+2. Instale as dependências das Cloud Functions com `npm install --prefix functions`.
+3. Execute `yarn dev:emulated` para iniciar o servidor junto aos emuladores Auth, Firestore e Functions usando o projeto fictício `demo-oba-fase0`.
+4. Crie uma conta de teste sintética no Auth Emulator. Contas do Firebase real não são copiadas para o emulador.
+5. Execute `yarn check`, `yarn test`, `yarn test:functions` e `yarn build` para validar as alterações.
 
-5. Para ativar o Google Maps localmente, configure `VITE_FRONTEND_FORGE_API_KEY` no arquivo `.env`. Em produção, configure a mesma variável em **Vercel → Project Settings → Environment Variables** e faça um novo deploy. Não envie o arquivo `.env` para o GitHub.
+Não configure credenciais do Firebase de produção para desenvolvimento. A integração de push fica desativada no modo de desenvolvimento, pois o Firebase não oferece um emulador de entrega FCM.
+
+## Notificações push
+
+O PWA mostra a opção de ativação quando aberto como aplicativo instalado. A permissão do navegador é solicitada somente após o usuário clicar em **Ativar notificações**. Em produção, configure `VITE_FIREBASE_VAPID_KEY` no ambiente de build do Vercel e implante as Cloud Functions após revisar as regras Firestore para manter `pushTokens` inacessível diretamente aos clientes. Não faça deploy de regras presumidas: o aplicativo ainda usa acesso direto do cliente às demais coleções.
+
+## Rotação de credenciais
+
+Se uma credencial Firebase for exposta, revogue a credencial comprometida no console do Firebase/Google Cloud, gere uma nova quando aplicável e atualize o armazenamento de segredos do ambiente de execução. Atualize os ambientes afetados e verifique os logs sem copiar valores de credenciais. Nunca inclua arquivos `.env` ou chaves de serviço no Git, em logs ou em tickets.
