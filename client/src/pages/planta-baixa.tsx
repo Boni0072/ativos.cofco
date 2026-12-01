@@ -209,6 +209,18 @@ export default function PlantaBaixaPage() {
     (asset) => asset.id === selectedId
   );
 
+  const getCaptureDate = (location: GPSLocation): Date | null => {
+    const capturedAt = location.capturedAt;
+    const date = typeof capturedAt === "number"
+      ? new Date(capturedAt)
+      : capturedAt?.toDate
+        ? capturedAt.toDate()
+        : capturedAt
+          ? new Date(capturedAt)
+          : null;
+    return date && Number.isFinite(date.getTime()) ? date : null;
+  };
+
   const getAssetGpsLocation = (asset: Asset): GPSLocation | null => {
     const inventoryLocations = inventorySchedules.flatMap(schedule =>
       (schedule.results || [])
@@ -235,15 +247,7 @@ export default function PlantaBaixaPage() {
         latitude >= -90 && latitude <= 90 && longitude >= -180 && longitude <= 180;
     }) as GPSLocation[];
     const captureTime = (location: GPSLocation) => {
-      const capturedAt = location.capturedAt;
-      const date = typeof capturedAt === "number"
-        ? new Date(capturedAt)
-        : capturedAt?.toDate
-          ? capturedAt.toDate()
-          : capturedAt
-            ? new Date(capturedAt)
-            : null;
-      return date && Number.isFinite(date.getTime()) ? date.getTime() : 0;
+      return getCaptureDate(location)?.getTime() ?? 0;
     };
     return locations.sort((a, b) => captureTime(b) - captureTime(a))[0] || null;
   };
@@ -1169,7 +1173,7 @@ export default function PlantaBaixaPage() {
     const bounds = new window.google.maps.LatLngBounds();
     const infoWindow = new window.google.maps.InfoWindow();
 
-    gpsAssetsForMap.forEach(({ asset, latitude, longitude }) => {
+    gpsAssetsForMap.forEach(({ asset, location, latitude, longitude }) => {
       const position = { lat: latitude, lng: longitude };
       const marker = new window.google.maps.Marker({
         map: googleMap,
@@ -1185,6 +1189,13 @@ export default function PlantaBaixaPage() {
         identifiers.textContent = [asset.assetNumber, asset.tagNumber].filter(Boolean).join(" · ");
         const coordinates = document.createElement("p");
         coordinates.textContent = `${latitude.toFixed(6)}, ${longitude.toFixed(6)}`;
+        const captureDate = getCaptureDate(location);
+        const gpsRecord = document.createElement("p");
+        gpsRecord.textContent = `GPS registrado em: ${
+          captureDate && Number.isFinite(captureDate.getTime())
+            ? captureDate.toLocaleString("pt-BR")
+            : "Data/hora indisponível"
+        }`;
         const lastInventory = document.createElement("p");
         const lastInventoryDate = getLastInventoryDate(asset.id);
         lastInventory.textContent = `Último inventário: ${
@@ -1192,7 +1203,7 @@ export default function PlantaBaixaPage() {
             ? lastInventoryDate.toLocaleDateString("pt-BR")
             : "Sem registro"
         }`;
-        content.append(title, identifiers, coordinates, lastInventory);
+        content.append(title, identifiers, coordinates, gpsRecord, lastInventory);
         infoWindow.setContent(content);
         infoWindow.open({ map: googleMap, anchor: marker });
       });
