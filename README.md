@@ -34,7 +34,7 @@ O PWA mostra a opção de ativação quando aberto como aplicativo instalado. A 
 
 ## Google Maps
 
-As telas de mapa usam a variável de build `VITE_FRONTEND_FORGE_API_KEY`. Para desenvolvimento local, configure-a no `.env` da raiz e reinicie o servidor Vite. No Vercel, adicione a variável em **Project Settings → Environment Variables** para os ambientes necessários e faça um novo deploy; alterações de variáveis Vite só entram no bundle após o build. A chave é enviada ao navegador: restrinja-a por HTTP referrer aos domínios do sistema, habilite a Maps JavaScript API e configure o faturamento no Google Cloud. Nunca use uma chave de serviço Firebase nessa variável.
+As telas de mapa usam `VITE_FRONTEND_FORGE_API_KEY`; o build também aceita o nome legado `FRONTEND_FORGE_API_KEY`. Para desenvolvimento local, configure uma dessas variáveis no `.env` da raiz e reinicie o servidor Vite. No Vercel, confirme que `FRONTEND_FORGE_API_KEY` está habilitada para o ambiente do deploy e faça um novo deploy; alterações de variáveis só entram no bundle após o build. A chave é enviada ao navegador: restrinja-a por HTTP referrer aos domínios do sistema, habilite a Maps JavaScript API e configure o faturamento no Google Cloud. Nunca use uma chave de serviço Firebase nessa variável.
 
 ## Rotação de credenciais
 

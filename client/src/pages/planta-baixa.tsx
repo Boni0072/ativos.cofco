@@ -831,7 +831,7 @@ export default function PlantaBaixaPage() {
 
     if (!apiKey) {
       const message =
-        "Google Maps não configurado: defina VITE_FRONTEND_FORGE_API_KEY no Vercel (produção) ou no .env (local) e faça um novo deploy.";
+        "Google Maps não configurado: defina VITE_FRONTEND_FORGE_API_KEY ou FRONTEND_FORGE_API_KEY no ambiente de build e faça um novo deploy.";
       setGoogleMapError(message);
       setIsGoogleMapLoading(false);
       toast.error(message);

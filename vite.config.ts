@@ -3,7 +3,12 @@ import react from "@vitejs/plugin-react";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { defineConfig, type Plugin, type ViteDevServer } from "vite";
+import {
+  defineConfig,
+  loadEnv,
+  type Plugin,
+  type ViteDevServer,
+} from "vite";
 import { vitePluginManusRuntime } from "vite-plugin-manus-runtime";
 
 // =============================================================================
@@ -181,8 +186,25 @@ if (typeof runtimeTransformIndexHtml === "function") {
 
 const plugins = [react(), tailwindcss(), manusRuntime, vitePluginManusDebugCollector()];
 
-export default defineConfig({
+function getMapsApiKey(mode: string) {
+  const env = loadEnv(mode, PROJECT_ROOT, [
+    "VITE_",
+    "FRONTEND_FORGE_API_KEY",
+  ]);
+  return (
+    env.VITE_FRONTEND_FORGE_API_KEY?.trim() ||
+    env.FRONTEND_FORGE_API_KEY?.trim() ||
+    ""
+  );
+}
+
+export default defineConfig(({ mode }) => ({
   plugins,
+  define: {
+    "import.meta.env.VITE_FRONTEND_FORGE_API_KEY": JSON.stringify(
+      getMapsApiKey(mode),
+    ),
+  },
   resolve: {
     alias: {
       "@": path.resolve(import.meta.dirname, "client", "src"),
@@ -222,4 +244,4 @@ export default defineConfig({
       deny: ["**/.*"],
     },
   },
-});
+}));
