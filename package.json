@@ -6,11 +6,14 @@
   "packageManager": "yarn@1.22.22",
   "scripts": {
     "dev": "cross-env NODE_ENV=development tsx watch server/_core/index.ts",
+    "dev:emulated": "firebase emulators:exec --project demo-oba-fase0 --only auth,firestore,functions \"cross-env NODE_ENV=development tsx watch server/_core/index.ts\"",
+    "emulators": "firebase emulators:start --project demo-oba-fase0 --only auth,firestore,functions",
     "build": "vite build",
     "start": "cross-env NODE_ENV=production tsx server/_core/index.ts",
     "check": "tsc --noEmit",
     "format": "prettier --write .",
-    "test": "vitest run",
+    "test": "firebase emulators:exec --project demo-oba-fase0 --only auth,firestore \"cross-env NODE_ENV=test vitest run\"",
+    "test:functions": "npm --prefix functions test",
     "db:push": "echo 'No SQL database to migrate'"
   },
   "dependencies": {

@@ -1,8 +1,10 @@
 import { useState, useEffect, useRef } from "react";
-import { auth } from "@/lib/firebase";
-import { onAuthStateChanged, signOut, GoogleAuthProvider, signInWithPopup } from "firebase/auth";
+import { collection, getDocs, limit, query, where } from "firebase/firestore";
+import { auth, db } from "@/lib/firebase";
+import { onIdTokenChanged, signOut, GoogleAuthProvider, signInWithPopup } from "firebase/auth";
 import { toast } from "sonner";
 import { playSuccessSound, playErrorSound } from "@/lib/utils";
+import { unregisterPushToken } from "@/lib/pushNotifications";
 
 export function useAuth() {
   const [user, setUser] = useState<any | null>(null);
@@ -11,35 +13,74 @@ export function useAuth() {
 
   useEffect(() => {
     mounted.current = true;
-    // Escuta alterações na autenticação do Firebase (Login/Logout)
-    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
-      if (!mounted.current) return;
-      console.log("Auth State Changed:", firebaseUser ? "Logged In" : "Logged Out");
-      if (firebaseUser) {
-        // Usuário logado via Firebase
+    const unsubscribe = onIdTokenChanged(auth, async (firebaseUser) => {
+      if (!firebaseUser) {
+        localStorage.removeItem("obras_user");
+        localStorage.removeItem("obras_token");
+        if (mounted.current && auth.currentUser === null) {
+          setUser(null);
+          setIsLoading(false);
+        }
+        return;
+      }
+
+      try {
+        const [tokenResult, profileSnapshot] = await Promise.all([
+          firebaseUser.getIdTokenResult(),
+          firebaseUser.email
+            ? getDocs(
+                query(
+                  collection(db, "users"),
+                  where("email", "==", firebaseUser.email),
+                  limit(1),
+                ),
+              )
+            : Promise.resolve(null),
+        ]);
+        const profile = profileSnapshot?.docs[0]?.data() ?? {};
+        const claims = tokenResult.claims;
+        const claimedRole =
+          typeof claims.role === "string" ? claims.role : undefined;
+        const claimedPages = Array.isArray(claims.allowedPages)
+          ? claims.allowedPages.filter(
+              (page): page is string => typeof page === "string",
+            )
+          : undefined;
+
+        if (!mounted.current || auth.currentUser?.uid !== firebaseUser.uid) return;
+
         setUser({
           id: firebaseUser.uid,
-          name: firebaseUser.displayName || firebaseUser.email?.split("@")[0] || "Usuário",
+          uid: firebaseUser.uid,
+          name:
+            (typeof profile.name === "string" && profile.name) ||
+            firebaseUser.displayName ||
+            firebaseUser.email?.split("@")[0] ||
+            "Usuário",
           email: firebaseUser.email,
-          role: "diretoria", // Permissão total padrão para versão sem backend
-          avatar: firebaseUser.photoURL
+          role: claimedRole || "user",
+          allowedPages: claimedPages || [],
+          avatar: firebaseUser.photoURL,
+          signature: typeof profile.signature === "string" ? profile.signature : undefined,
         });
-      } else {
-        // Fallback: Verifica se há um usuário salvo no localStorage (Login manual)
-        const storedUser = localStorage.getItem("obras_user");
-        if (storedUser) {
-          try {
-            const parsedUser = JSON.parse(storedUser);
-            setUser(parsedUser);
-          } catch (error) {
-            console.error("Erro ao recuperar sessão:", error);
-            setUser(null);
-          }
-        } else {
-          setUser(null);
+      } catch (error) {
+        console.error("Falha ao carregar o perfil autenticado.", error);
+        if (mounted.current && auth.currentUser?.uid === firebaseUser.uid) {
+          setUser({
+            id: firebaseUser.uid,
+            uid: firebaseUser.uid,
+            name: firebaseUser.displayName || firebaseUser.email?.split("@")[0] || "Usuário",
+            email: firebaseUser.email,
+            role: "user",
+            allowedPages: [],
+            avatar: firebaseUser.photoURL,
+          });
+        }
+      } finally {
+        if (mounted.current && auth.currentUser?.uid === firebaseUser.uid) {
+          setIsLoading(false);
         }
       }
-      setIsLoading(false);
     });
     return () => {
       mounted.current = false;
@@ -49,6 +90,11 @@ export function useAuth() {
 
   const logout = async () => {
     try {
+      try {
+        await unregisterPushToken();
+      } catch (error) {
+        console.error("Falha ao remover o dispositivo das notificações.", error);
+      }
       await signOut(auth);
       localStorage.removeItem("obras_user");
       localStorage.removeItem("obras_token");
