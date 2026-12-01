@@ -392,6 +392,7 @@ export default function AssetInventoryPage() {
   const [selectedAssetClass, setSelectedAssetClass] = useState("all");
   const [scanInput, setScanInput] = useState("");
   const [isScanning, setIsScanning] = useState(false);
+  const [isAssetSearchScanning, setIsAssetSearchScanning] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
   const executionScheduleIdRef = useRef<string | null>(null);
   const processScannedCodeRef = useRef<(code: string) => void>(() => {});
@@ -829,9 +830,25 @@ export default function AssetInventoryPage() {
     let interval: NodeJS.Timeout;
     let barcodeHandled = false;
 
-    const isAnyScanning = isScanning || isInvoiceScanning;
+    const isAnyScanning = isScanning || isInvoiceScanning || isAssetSearchScanning;
 
     if (isAnyScanning) {
+      if (!("BarcodeDetector" in window)) {
+        toast.error("Leitura por câmera não suportada neste navegador. Digite o código ou use um leitor conectado.");
+        setIsScanning(false);
+        setIsInvoiceScanning(false);
+        setIsAssetSearchScanning(false);
+        return;
+      }
+
+      if (!navigator.mediaDevices?.getUserMedia) {
+        toast.error("Câmera indisponível neste navegador. Digite o código ou use um leitor conectado.");
+        setIsScanning(false);
+        setIsInvoiceScanning(false);
+        setIsAssetSearchScanning(false);
+        return;
+      }
+
       navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } })
         .then(s => {
           stream = s;
@@ -864,6 +881,10 @@ export default function AssetInventoryPage() {
                                         toast.success("Código de barras lido!");
                                     }
                                     setIsInvoiceScanning(false);
+                                } else if (isAssetSearchScanning) {
+                                    setSearchTerm(rawValue.trim());
+                                    setIsAssetSearchScanning(false);
+                                    toast.success("Código lido. Ativo filtrado na lista.");
                                 }
                             }
                         } catch (e) {}
@@ -877,6 +898,7 @@ export default function AssetInventoryPage() {
           toast.error("Erro ao acessar câmera. Verifique as permissões do navegador.");
           setIsScanning(false);
           setIsInvoiceScanning(false);
+          setIsAssetSearchScanning(false);
         });
     }
 
@@ -886,7 +908,7 @@ export default function AssetInventoryPage() {
       }
       if (interval) clearInterval(interval);
     };
-  }, [isScanning, isInvoiceScanning]);
+  }, [isScanning, isInvoiceScanning, isAssetSearchScanning]);
 
   const startScanning = () => {
     setIsScanning(true);
@@ -1482,6 +1504,16 @@ export default function AssetInventoryPage() {
                     onChange={(e) => setSearchTerm(e.target.value)}
                   />
                 </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  aria-label="Ler código de barras do ativo"
+                  title="Ler código de barras"
+                  onClick={() => setIsAssetSearchScanning(true)}
+                >
+                  <Camera className="h-4 w-4" />
+                </Button>
                 <div className="w-[240px]">
                   <Select value={selectedAssetClass} onValueChange={setSelectedAssetClass}>
                     <SelectTrigger className="bg-blue-50 border-blue-200 text-blue-700">
@@ -2164,7 +2196,7 @@ export default function AssetInventoryPage() {
       </Dialog>
 
       {/* Scanner Overlay */}
-      {(isScanning || isInvoiceScanning) && (
+      {(isScanning || isInvoiceScanning || isAssetSearchScanning) && (
         <div className="fixed inset-0 z-[100] bg-black flex flex-col">
             <div className="relative flex-1 bg-black flex items-center justify-center">
                 <video ref={videoRef} className="w-full h-full object-cover" playsInline muted />
@@ -2173,13 +2205,14 @@ export default function AssetInventoryPage() {
                     <Button variant="ghost" size="icon" className="text-white bg-black/50 hover:bg-black/70 rounded-full" onClick={() => {
                       setIsScanning(false);
                       setIsInvoiceScanning(false);
+                      setIsAssetSearchScanning(false);
                     }}>
                         <X className="h-8 w-8" />
                     </Button>
                 </div>
             </div>
             <div className="p-6 bg-black text-white text-center font-medium">
-                Aponte a câmera para o {isScanning ? 'código do ativo' : 'código de barras da NF-e'}
+                Aponte a câmera para o {isAssetSearchScanning ? 'código de barras ou plaqueta do ativo' : isScanning ? 'código do ativo' : 'código de barras da NF-e'}
             </div>
         </div>
       )}
