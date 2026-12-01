@@ -11,7 +11,15 @@ export async function setupVite(app: Express, server: Server) {
   const { createServer: createViteServer } = await import("vite");
   const viteConfigModule = await import("../../vite.config");
   const viteConfig = (viteConfigModule as any).default || viteConfigModule;
-  const config = (viteConfig as any).default || viteConfig;
+  const configFactory = (viteConfig as any).default || viteConfig;
+  const config = typeof configFactory === "function"
+    ? await configFactory({
+        command: "serve",
+        mode: process.env.NODE_ENV || "development",
+        isSsrBuild: false,
+        isPreview: false,
+      })
+    : configFactory;
 
   const serverOptions = {
     ...config.server,
