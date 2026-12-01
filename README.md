@@ -25,4 +25,4 @@ Sistema para gestão financeira e física de obras, com foco em controle de Cape
 3. Abra o arquivo `.env` e preencha a variável `FIREBASE_SERVICE_ACCOUNT_KEY` com a sua chave de serviço do Firebase. As instruções detalhadas estão no próprio arquivo.
 4. Inicie o servidor de desenvolvimento: `npm run dev`
 
-5. Para ativar o Google Maps localmente, configure `VITE_FRONTEND_FORGE_API_KEY` no arquivo `.env`. Em produção, configure a mesma variável em **Vercel → Project Settings → Environment Variables** e faça um novo deploy. Não envie o arquivo `.env` para o GitHub.
+5. Para ativar o Google Maps localmente, configure `VITE_FRONTEND_FORGE_API_KEY` no arquivo `.env`. Em produção, configure `VITE_FRONTEND_FORGE_API_KEY` ou `FRONTEND_FORGE_API_KEY` em **Vercel → Project Settings → Environment Variables** e faça um novo deploy. Não envie o arquivo `.env` para o GitHub.
