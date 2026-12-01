@@ -24,7 +24,7 @@ Sistema para gestão financeira e física de obras, com foco em controle de Cape
 2. Instale as dependências das Cloud Functions com `npm install --prefix functions`.
 3. Execute `yarn dev:emulated` para iniciar o servidor junto aos emuladores Auth, Firestore e Functions usando o projeto fictício `demo-oba-fase0`.
 4. Crie uma conta de teste sintética no Auth Emulator. Contas do Firebase real não são copiadas para o emulador.
-5. Execute `yarn check`, `yarn test`, `yarn test:functions` e `yarn build` para validar as alterações.
+5. Execute `yarn run check`, `yarn test`, `yarn test:functions` e `yarn build` para validar as alterações.
 
 Não configure credenciais do Firebase de produção para desenvolvimento. A integração de push fica desativada no modo de desenvolvimento, pois o Firebase não oferece um emulador de entrega FCM.
 
