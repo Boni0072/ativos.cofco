@@ -32,6 +32,10 @@ Não configure credenciais do Firebase de produção para desenvolvimento. A int
 
 O PWA mostra a opção de ativação quando aberto como aplicativo instalado. A permissão do navegador é solicitada somente após o usuário clicar em **Ativar notificações**. Em produção, configure `VITE_FIREBASE_VAPID_KEY` no ambiente de build do Vercel e implante as Cloud Functions após revisar as regras Firestore para manter `pushTokens` inacessível diretamente aos clientes. Não faça deploy de regras presumidas: o aplicativo ainda usa acesso direto do cliente às demais coleções.
 
+## Google Maps
+
+As telas de mapa usam a variável de build `VITE_FRONTEND_FORGE_API_KEY`. Para desenvolvimento local, configure-a no `.env` da raiz e reinicie o servidor Vite. No Vercel, adicione a variável em **Project Settings → Environment Variables** para os ambientes necessários e faça um novo deploy; alterações de variáveis Vite só entram no bundle após o build. A chave é enviada ao navegador: restrinja-a por HTTP referrer aos domínios do sistema, habilite a Maps JavaScript API e configure o faturamento no Google Cloud. Nunca use uma chave de serviço Firebase nessa variável.
+
 ## Rotação de credenciais
 
 Se uma credencial Firebase for exposta, revogue a credencial comprometida no console do Firebase/Google Cloud, gere uma nova quando aplicável e atualize o armazenamento de segredos do ambiente de execução. Atualize os ambientes afetados e verifique os logs sem copiar valores de credenciais. Nunca inclua arquivos `.env` ou chaves de serviço no Git, em logs ou em tickets.
