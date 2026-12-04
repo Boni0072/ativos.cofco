@@ -55,7 +55,9 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
     }
   }, [authUser]);
 
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(
+    () => typeof window === "undefined" || window.matchMedia("(min-width: 768px)").matches
+  );
   const [pendingInventoryCount, setPendingInventoryCount] = useState(0);
   const [myPendingSchedules, setMyPendingSchedules] = useState<any[]>([]);
   const [pendingInventoryApprovalCount, setPendingInventoryApprovalCount] = useState(0);
@@ -65,6 +67,14 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
   const [viewProject, setViewProject] = useState<any | null>(null);
   const [pendingMovements, setPendingMovements] = useState<any[]>([]);
   const [dbSchedules, setDbSchedules] = useState<any[]>([]);
+
+  useEffect(() => {
+    const desktopViewport = window.matchMedia("(min-width: 768px)");
+    const updateSidebarForViewport = () => setSidebarOpen(desktopViewport.matches);
+    updateSidebarForViewport();
+    desktopViewport.addEventListener("change", updateSidebarForViewport);
+    return () => desktopViewport.removeEventListener("change", updateSidebarForViewport);
+  }, []);
 
   // Garante a leitura do ID independente do formato do objeto user
   const userId = (user as any)?.id || (user as any)?.openId || (user as any)?.uid || (user as any)?.sub;
@@ -328,9 +338,9 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
 
   return (
     <SilentErrorBoundary>
-      <div className="flex h-screen bg-background">
+      <div className="flex h-screen h-[100dvh] min-w-0 overflow-hidden bg-background">
       {/* Sidebar */}
-      <div className={`${sidebarOpen ? 'w-64' : 'w-0'} bg-[#bbdefb] text-slate-800 transition-all duration-300 flex flex-col border-r border-[#90caf9] overflow-hidden`}>
+      <div className={`fixed inset-y-0 left-0 z-[60] flex w-64 flex-col overflow-hidden border-r border-[#90caf9] bg-[#bbdefb] text-slate-800 transition-[transform,width] duration-300 md:relative md:inset-auto md:z-auto md:h-auto md:translate-x-0 ${sidebarOpen ? 'translate-x-0 md:w-64' : '-translate-x-full md:w-0'}`}>
         {/* Logo */}
         <div className="p-4 border-b border-[#a5b3c4] flex items-center justify-center relative">
           {sidebarOpen && (
@@ -357,7 +367,10 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
             return (
               <button
                 key={item.path}
-                onClick={() => setLocation(item.path)}
+                onClick={() => {
+                  setLocation(item.path);
+                  if (window.matchMedia("(max-width: 767px)").matches) setSidebarOpen(false);
+                }}
                 className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg transition ${
                   isActive
                     ? 'bg-white text-black font-bold shadow-sm'
@@ -377,9 +390,17 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
         </nav>
 
       </div>
+      {sidebarOpen && (
+        <button
+          type="button"
+          aria-label="Fechar menu"
+          onClick={() => setSidebarOpen(false)}
+          className="fixed inset-0 z-40 bg-black/40 md:hidden"
+        />
+      )}
 
       {/* Main Content */}
-      <div className="flex-1 flex flex-col overflow-hidden text-slate-700">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden text-slate-700">
         <Dialog open={!!viewProject} onOpenChange={(open) => !open && setViewProject(null)}>
           <DialogContent className="max-w-2xl">
             <DialogHeader>
@@ -470,17 +491,19 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
           </DialogContent>
         </Dialog>
         {/* Header */}
-        <header className="bg-white border-b border-border px-6 py-4 shadow-sm flex items-center justify-between">
-          <div className="flex items-center gap-4">
+        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-white px-3 py-3 shadow-sm sm:px-6 sm:py-4">
+          <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-4">
             {!sidebarOpen && (
-              <button onClick={() => setSidebarOpen(true)} className="p-2 hover:bg-slate-100 rounded-full transition-colors">
+              <button aria-label="Abrir menu" onClick={() => setSidebarOpen(true)} className="rounded-full p-2 transition-colors hover:bg-slate-100">
                 <Menu size={24} className="text-slate-700" />
               </button>
             )}
-            <img src="/cofco.png" alt="COFCO" className="h-10 w-10 object-contain" />
-            <h1 className="text-2xl font-bold text-slate-700">Sistema de Gestão de Inventário</h1>
+            <img src="/cofco.png" alt="COFCO" className="h-8 w-8 shrink-0 object-contain sm:h-10 sm:w-10" />
+            <h1 className="min-w-0 text-sm font-bold leading-tight text-slate-700 sm:text-2xl">
+              Sistema de Gestão de Inventário
+            </h1>
           </div>
-          <div className="flex items-center gap-4">
+          <div className="flex shrink-0 items-center gap-2 sm:gap-4">
             
             {/* Notifications */}
             <button onClick={() => setLocation('/notifications')} className="relative p-2 text-slate-600 hover:bg-slate-100 rounded-full transition group">
@@ -492,9 +515,9 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
               )}
             </button>
 
-            <div className="text-right">
-              <p className="text-sm font-semibold text-slate-700">{user?.name || user?.email}</p>
-              <p className="text-xs text-slate-500">Perfil: {(user as any)?.role ? (roleMap[(user as any).role] || (user as any).role) : 'Usuário'}</p>
+            <div className="max-w-[26vw] text-right leading-tight sm:max-w-none">
+              <p className="truncate text-xs font-semibold text-slate-700 sm:text-sm">{user?.name || user?.email}</p>
+              <p className="truncate text-[10px] text-slate-500 sm:text-xs">Perfil: {(user as any)?.role ? (roleMap[(user as any).role] || (user as any).role) : 'Usuário'}</p>
             </div>
             <button
               onClick={() => {
@@ -502,7 +525,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
                 localStorage.removeItem("obras_user");
                 logout();
               }}
-              className="flex items-center gap-2 px-3 py-2 bg-slate-100 hover:bg-slate-200 rounded-lg transition text-sm text-slate-700"
+              className="flex items-center gap-2 rounded-lg bg-slate-100 px-2 py-2 text-xs text-slate-700 transition hover:bg-slate-200 sm:px-3 sm:text-sm"
             >
               <LogOut size={18} />
               <span>Sair</span>
@@ -511,8 +534,8 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
         </header>
 
         {/* Content Area */}
-        <main className="flex-1 overflow-auto bg-gray-50">
-          <div className="p-6">
+        <main className="min-h-0 min-w-0 flex-1 overflow-auto bg-gray-50">
+          <div className="min-w-0 px-3 py-4 sm:p-6">
             {children}
           </div>
         </main>

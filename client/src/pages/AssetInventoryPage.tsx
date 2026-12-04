@@ -295,6 +295,7 @@ export default function AssetInventoryPage() {
   const [performingSchedule, setPerformingSchedule] = useState<InventorySchedule | null>(null);
   const [reviewingSchedule, setReviewingSchedule] = useState<InventorySchedule | null>(null);
   const [executionData, setExecutionData] = useState<Record<string, InventoryExecutionData>>({});
+  const [executionStatusFilter, setExecutionStatusFilter] = useState<"all" | "done" | "missing">("all");
   const [pendingLocationCaptures, setPendingLocationCaptures] = useState(0);
   const [isNewAssetDialogOpen, setIsNewAssetDialogOpen] = useState(false);
   const [newAssetInitialCode, setNewAssetInitialCode] = useState("");
@@ -431,6 +432,18 @@ export default function AssetInventoryPage() {
 
     return matchesSearch && matchesCostCenter && matchesAssetClass && isInventoriable && matchesObs;
   });
+
+  const scheduledExecutionAssets = performingSchedule
+    ? assets.filter(asset => performingSchedule.assetIds.includes(asset.id))
+    : [];
+  const filteredExecutionAssets = scheduledExecutionAssets.filter(asset => {
+    const isVerified = !!executionData[asset.id]?.verified;
+    return executionStatusFilter === "all"
+      || (executionStatusFilter === "done" && isVerified)
+      || (executionStatusFilter === "missing" && !isVerified);
+  });
+  const verifiedExecutionCount = performingSchedule?.assetIds.filter(id => executionData[id]?.verified).length || 0;
+  const pendingExecutionCount = Math.max((performingSchedule?.assetIds.length || 0) - verifiedExecutionCount, 0);
 
   // Reset pagination when filters change
   useEffect(() => {
@@ -751,6 +764,7 @@ export default function AssetInventoryPage() {
     });
     if (isNewSchedule) {
       setScanInput("");
+      setExecutionStatusFilter("all");
     }
   }, [performingSchedule, assets]);
 
@@ -2064,19 +2078,34 @@ export default function AssetInventoryPage() {
                         </Button>
                     </form>
                 </div>
-                <div className="grid grid-cols-3 gap-2 text-sm w-full">
-                    <div className="flex flex-col items-center bg-slate-50 p-2 rounded border">
+                <div className="grid grid-cols-3 gap-2 text-sm w-full" data-mobile-grid="keep-3">
+                    <button
+                      type="button"
+                      aria-pressed={executionStatusFilter === "all"}
+                      onClick={() => setExecutionStatusFilter("all")}
+                      className={`flex w-full flex-col items-center rounded border bg-slate-50 p-2 text-center transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 ${executionStatusFilter === "all" ? "border-slate-500 ring-2 ring-slate-300" : "hover:border-slate-400"}`}
+                    >
                         <span className="text-muted-foreground text-xs uppercase font-bold">Total</span>
                         <span className="font-bold text-lg">{performingSchedule?.assetIds.length || 0}</span>
-                    </div>
-                    <div className="flex flex-col items-center bg-green-50 p-2 rounded border border-green-100 text-green-700">
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={executionStatusFilter === "done"}
+                      onClick={() => setExecutionStatusFilter("done")}
+                      className={`flex w-full flex-col items-center rounded border bg-green-50 p-2 text-center text-green-700 transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-green-600 ${executionStatusFilter === "done" ? "border-green-500 ring-2 ring-green-300" : "border-green-100 hover:border-green-400"}`}
+                    >
                         <span className="flex items-center gap-1 text-xs uppercase font-bold"><CheckCircle2 className="w-3 h-3" /> Feito</span>
-                        <span className="font-bold text-lg">{Object.values(executionData).filter(d => d.verified).length}</span>
-                    </div>
-                    <div className="flex flex-col items-center bg-orange-50 p-2 rounded border border-orange-100 text-orange-700">
+                        <span className="font-bold text-lg">{verifiedExecutionCount}</span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={executionStatusFilter === "missing"}
+                      onClick={() => setExecutionStatusFilter("missing")}
+                      className={`flex w-full flex-col items-center rounded border bg-orange-50 p-2 text-center text-orange-700 transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-600 ${executionStatusFilter === "missing" ? "border-orange-500 ring-2 ring-orange-300" : "border-orange-100 hover:border-orange-400"}`}
+                    >
                         <span className="flex items-center gap-1 text-xs uppercase font-bold"><AlertCircle className="w-3 h-3" /> Falta</span>
-                        <span className="font-bold text-lg">{Object.values(executionData).filter(d => !d.verified).length}</span>
-                    </div>
+                        <span className="font-bold text-lg">{pendingExecutionCount}</span>
+                    </button>
                 </div>
                 {pendingLocationCaptures > 0 && (
                   <p className="text-sm text-blue-700" role="status">
@@ -2096,7 +2125,7 @@ export default function AssetInventoryPage() {
                  </TableRow>
                </TableHeader>
                <TableBody>
-                 {performingSchedule && assets?.filter(a => performingSchedule.assetIds.includes(a.id)).map(asset => {
+                 {filteredExecutionAssets.map(asset => {
                    const isVerified = executionData[asset.id]?.verified;
                    const location = executionData[asset.id]?.location;
                    return (
@@ -2176,6 +2205,13 @@ export default function AssetInventoryPage() {
                      </TableCell>
                    </TableRow>
                  )})}
+                 {performingSchedule && filteredExecutionAssets.length === 0 && (
+                   <TableRow>
+                     <TableCell colSpan={4} className="py-8 text-center text-muted-foreground">
+                       Nenhum ativo encontrado para este filtro.
+                     </TableCell>
+                   </TableRow>
+                 )}
                </TableBody>
              </Table>
              </div>
