@@ -142,7 +142,6 @@ export default function AssetsPage() {
   const [expandedSections, setExpandedSections] = useState({
     details: true,
     composition: true,
-    calculations: true,
   });
 
   const toggleSection = (section: keyof typeof expandedSections) => {
@@ -402,6 +401,57 @@ export default function AssetsPage() {
     const items = getAssetExpenses(asset);
     return items.reduce((acc: number, curr: any) => acc + Number(curr.amount || 0), Number(asset.value || 0));
   };
+
+  const getEffectiveUsefulLives = (asset: any) => {
+    const normalize = (str: string) => str?.toLowerCase().trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "") || "";
+    const assetClassDef = assetClasses?.find(c => normalize(c.name) === normalize(asset.assetClass));
+    return {
+      fiscal: Number(asset.usefulLife) || Number(assetClassDef?.usefulLife) || 0,
+      corporate: Number(asset.corporateUsefulLife) || Number(assetClassDef?.corporateUsefulLife) || 0,
+    };
+  };
+
+  const calculateDepreciation = (asset: any, life: number) => {
+    const totalAssetValue = getAssetValue(asset);
+    const years = Number(life || 0);
+    const activationDateValue = asset.availabilityDate || asset.startDate;
+    const activationDate = typeof activationDateValue === "string"
+      ? getLocalDateFromISO(activationDateValue.slice(0, 10))
+      : getLocalDateFromISO(activationDateValue);
+
+    if (years <= 0 || !activationDate || !Number.isFinite(activationDate.getTime())) {
+      return { monthly: 0, accumulated: 0, residual: totalAssetValue, monthsAccumulated: 0, totalMonths: 0 };
+    }
+
+    const totalMonths = years * 12;
+    const monthly = totalAssetValue / totalMonths;
+    const now = new Date();
+    const hasActivated = activationDate.getTime() <= now.getTime();
+    const monthsSinceActivation = (now.getFullYear() - activationDate.getFullYear()) * 12
+      + now.getMonth() - activationDate.getMonth();
+    const monthsAccumulated = hasActivated
+      ? Math.min(totalMonths, Math.max(0, monthsSinceActivation))
+      : 0;
+    const accumulated = Math.min(monthsAccumulated * monthly, totalAssetValue);
+    return {
+      monthly,
+      accumulated,
+      residual: totalAssetValue - accumulated,
+      monthsAccumulated,
+      totalMonths,
+    };
+  };
+
+  const zeroDepreciation = { monthly: 0, accumulated: 0, residual: 0, monthsAccumulated: 0, totalMonths: 0 };
+  const viewingAssetUsefulLives = viewingAsset
+    ? getEffectiveUsefulLives(viewingAsset)
+    : { fiscal: 0, corporate: 0 };
+  const viewingAssetDepreciation = viewingAsset
+    ? {
+        fiscal: calculateDepreciation(viewingAsset, viewingAssetUsefulLives.fiscal),
+        corporate: calculateDepreciation(viewingAsset, viewingAssetUsefulLives.corporate),
+      }
+    : { fiscal: zeroDepreciation, corporate: zeroDepreciation };
 
   const handleDownloadTemplate = () => {
     const headers = [
@@ -831,39 +881,10 @@ export default function AssetsPage() {
                     const gpsLongitude = Number(gpsLocation?.longitude);
                     const hasGpsCoordinates = Number.isFinite(gpsLatitude) && Number.isFinite(gpsLongitude);
                     const gpsCapturedAt = gpsLocation?.capturedAt ? getLocalDateFromISO(gpsLocation.capturedAt) : null;
-                    const normalize = (str: string) => str?.toLowerCase().trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "") || "";
-                    
-                    const assetClassDef = assetClasses?.find(c => normalize(c.name) === normalize(viewingAsset.assetClass));
-                    const effectiveUsefulLife = Number(viewingAsset.usefulLife) || Number(assetClassDef?.usefulLife) || 0;
-                    const effectiveCorporateLife = Number(viewingAsset.corporateUsefulLife) || Number(assetClassDef?.corporateUsefulLife) || 0;
-
-                    const calculateDepreciation = (life: any, useStored = false) => {
-                      const years = Number(life || 0);
-                      const assetDate = getLocalDateFromISO(viewingAsset.startDate);
-                      if (years <= 0 || !assetDate) return { monthly: 0, accumulated: 0, residual: totalAssetValue, monthsAccumulated: 0, totalMonths: 0 };
-                      const totalMonths = years * 12;
-                      const monthly = totalAssetValue / totalMonths;
-                      
-                      let accumulated = 0;
-                      let monthsAccumulated = 0;
-
-                      if (useStored && viewingAsset.accumulatedDepreciation !== undefined && viewingAsset.accumulatedDepreciation !== null) {
-                          accumulated = Number(viewingAsset.accumulatedDepreciation);
-                          monthsAccumulated = monthly > 0 ? Math.round(accumulated / monthly) : 0;
-                      } else {
-                          const start = new Date(assetDate.getFullYear(), assetDate.getMonth() + 1, 1);
-                          const now = new Date();
-                          let months = (now.getFullYear() - start.getFullYear()) * 12 + (now.getMonth() - start.getMonth());
-                          if (months < 0) months = 0;
-                          accumulated = Math.min(months * monthly, totalAssetValue);
-                          monthsAccumulated = Math.min(months, totalMonths);
-                      }
-
-                      const residual = totalAssetValue - accumulated;
-                      return { monthly, accumulated, residual, monthsAccumulated, totalMonths };
-                    };
-                    const fiscal = calculateDepreciation(effectiveUsefulLife, true);
-                    const corporate = calculateDepreciation(effectiveCorporateLife, false);
+                    const effectiveUsefulLife = viewingAssetUsefulLives.fiscal;
+                    const effectiveCorporateLife = viewingAssetUsefulLives.corporate;
+                    const fiscal = viewingAssetDepreciation.fiscal;
+                    const corporate = viewingAssetDepreciation.corporate;
                     return (
                   <div className="p-6 grid grid-cols-9 gap-6">
                 <div className="col-span-1 space-y-1">
@@ -1112,152 +1133,28 @@ export default function AssetsPage() {
                         </TableBody>
                         <tfoot className="bg-slate-50 font-medium">
                           <TableRow>
-                            <TableCell colSpan={4} className="text-base">Total Acumulado</TableCell>
+                            <TableCell colSpan={4} className="text-base">Total Bruto Acumulado</TableCell>
                             <TableCell className="text-right text-base" colSpan={2}>
                               {formatCurrency(getAssetValue(viewingAsset))}
+                            </TableCell>
+                          </TableRow>
+                          <TableRow>
+                            <TableCell colSpan={4} className="text-base">(-) Depreciação Acumulada (Fiscal)</TableCell>
+                            <TableCell className="text-right text-base text-red-600" colSpan={2}>
+                              {formatCurrency(viewingAssetDepreciation.fiscal.accumulated > 0
+                                ? -viewingAssetDepreciation.fiscal.accumulated
+                                : 0)}
+                            </TableCell>
+                          </TableRow>
+                          <TableRow className="font-bold">
+                            <TableCell colSpan={4} className="text-base">Valor Líquido após Depreciação</TableCell>
+                            <TableCell className="text-right text-base" colSpan={2}>
+                              {formatCurrency(viewingAssetDepreciation.fiscal.residual)}
                             </TableCell>
                           </TableRow>
                         </tfoot>
                       </Table>
                     </div>
-                  </div>
-                  )}
-                </div>
-                <div className="bg-slate-50 rounded-lg border">
-                  <div 
-                    className={`bg-slate-200 px-6 py-3 rounded-t-lg flex justify-between items-center cursor-pointer ${expandedSections.calculations ? 'border-b' : ''}`}
-                    onClick={() => toggleSection('calculations')}
-                  >
-                    <h3 className="text-xl font-semibold">Cálculos</h3>
-                    {expandedSections.calculations ? <ChevronUp size={20} /> : <ChevronDown size={20} />}
-                  </div>
-                  {expandedSections.calculations && (
-                  <div className="p-6">
-                    {(() => {
-                      const totalValue = getAssetValue(viewingAsset);
-                      const normalize = (str: string) => str?.toLowerCase().trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "") || "";
-                      const assetClassDef = assetClasses?.find(c => normalize(c.name) === normalize(viewingAsset.assetClass));
-                      const fiscalLife = Number(viewingAsset.usefulLife) || Number(assetClassDef?.usefulLife) || 0;
-                      const corporateLife = Number(viewingAsset.corporateUsefulLife) || Number(assetClassDef?.corporateUsefulLife) || 0;
-
-                      const startDate = getLocalDateFromISO(viewingAsset.startDate);
-                      const currentYear = new Date().getFullYear();
-                      
-                      if (!startDate || totalValue <= 0) {
-                        return <p className="text-muted-foreground text-center">Dados insuficientes para cálculo de depreciação (Valor ou Data Início ausentes).</p>;
-                      }
-
-                      const calculateScenario = (years: number) => {
-                        if (years <= 0) return null;
-
-                        const monthlyDepreciation = totalValue / (years * 12);
-                        let accumulatedDepreciation = 0;
-                        
-                        const effectiveStart = new Date(startDate.getFullYear(), startDate.getMonth() + 1, 1);
-                        const startYear = effectiveStart.getFullYear();
-                        const startMonth = effectiveStart.getMonth();
-                        
-                        const monthsPrior = (currentYear - startYear) * 12 - startMonth;
-                        
-                        if (monthsPrior > 0) {
-                          const effectiveMonthsPrior = Math.min(monthsPrior, years * 12);
-                          accumulatedDepreciation = effectiveMonthsPrior * monthlyDepreciation;
-                        }
-
-                        return {
-                          monthlyDepreciation,
-                          rows: Array.from({ length: 12 }, (_, i) => {
-                            const monthDate = new Date(currentYear, i, 1);
-                            const monthsSinceStart = (currentYear - startYear) * 12 + (i - startMonth);
-                            const isWithinUsefulLife = monthsSinceStart >= 0 && monthsSinceStart < (years * 12);
-
-                            const monthlyVal = isWithinUsefulLife ? monthlyDepreciation : 0;
-                            const initialBalance = accumulatedDepreciation;
-                            
-                            if (isWithinUsefulLife) {
-                                accumulatedDepreciation += monthlyVal;
-                            }
-                            
-                            if (accumulatedDepreciation > totalValue) {
-                                accumulatedDepreciation = totalValue;
-                            }
-
-                            let isDepreciated = false;
-                            if (viewingAsset.lastDepreciationDate) {
-                                const lastRun = getLocalDateFromISO(viewingAsset.lastDepreciationDate);
-                                if (lastRun) {
-                                const rowYearMonth = currentYear * 12 + i;
-                                const lastRunYearMonth = lastRun.getFullYear() * 12 + lastRun.getMonth();
-                                if (rowYearMonth <= lastRunYearMonth) isDepreciated = true;
-                                }
-                            }
-                            
-                            return {
-                              month: monthDate.toLocaleString('pt-BR', { month: 'long' }),
-                              initial: initialBalance,
-                              monthly: monthlyVal,
-                              final: accumulatedDepreciation,
-                              isDepreciated
-                            };
-                          })
-                        };
-                      };
-
-                      const fiscalData = calculateScenario(fiscalLife);
-                      const corporateData = calculateScenario(corporateLife);
-
-                      const renderTable = (title: string, data: any, years: number) => {
-                        if (!data) return (
-                          <div className="border rounded-md p-8 text-center h-full flex flex-col items-center justify-center bg-slate-50">
-                            <h4 className="font-medium mb-2 text-lg">{title}</h4>
-                            <p className="text-base text-muted-foreground">Vida útil não definida.</p>
-                          </div>
-                        );
-
-                        return (
-                          <div className="space-y-4">
-                            <div className="flex flex-col gap-1 mb-4">
-                              <h4 className="font-medium text-xl">{title}</h4>
-                              <div className="text-base text-muted-foreground">
-                                Vida Útil: {years} anos | Deprec. Mensal: <strong>{formatCurrency(data.monthlyDepreciation)}</strong>
-                              </div>
-                            </div>
-                            <div className="rounded-md border">
-                              <Table>
-                                <TableHeader>
-                                  <TableRow>
-                                    <TableHead className="text-sm">Mês</TableHead>
-                                    <TableHead className="text-right text-sm">Saldo Inicial</TableHead>
-                                    <TableHead className="text-right text-sm">Deprec.</TableHead>
-                                    <TableHead className="text-right text-sm">Saldo Final</TableHead>
-                                  </TableRow>
-                                </TableHeader>
-                                <TableBody>
-                                  {data.rows.map((row: any, index: number) => (
-                                    <TableRow key={index} className={row.isDepreciated ? "bg-green-200 font-bold mb-6 hover:bg-green-300" : ""}>
-                                      <TableCell className="capitalize text-sm">{row.month}</TableCell>
-                                      <TableCell className="text-right text-sm">{formatCurrency(row.initial)}</TableCell>
-                                      <TableCell className="text-right text-sm">{formatCurrency(row.monthly)}</TableCell>
-                                      <TableCell className="text-right text-sm">{formatCurrency(row.final)}</TableCell>
-                                    </TableRow>
-                                  ))}
-                                </TableBody>
-                              </Table>
-                            </div>
-                          </div>
-                        );
-                      };
-
-                      return (
-                        <div>
-                           <h3 className="text-xl font-semibold mb-6">Demonstrativo de Depreciação ({currentYear})</h3>
-                           <div className="grid grid-cols-2 gap-8">
-                              {renderTable("Cenário Fiscal", fiscalData, fiscalLife)}
-                              {renderTable("Cenário Societário", corporateData, corporateLife)}
-                           </div>
-                        </div>
-                      );
-                    })()}
                   </div>
                   )}
                 </div>
