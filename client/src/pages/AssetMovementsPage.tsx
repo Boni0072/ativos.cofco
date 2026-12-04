@@ -13,8 +13,10 @@ import { ArrowRightLeft, History, AlertTriangle, Search, Plus, XCircle, Truck, A
 import { toast } from "sonner";
 import { Link } from "wouter";
 import * as XLSX from "xlsx";
+import { useCurrency } from "@/contexts/CurrencyContext";
 
 export default function AssetMovementsPage() {
+  const { formatCurrency } = useCurrency();
   const { user: authUser } = useAuth();
   const [user, setUser] = useState<any>(authUser);
 
@@ -760,7 +762,7 @@ export default function AssetMovementsPage() {
                     {viewingMovement.value && (
                       <div>
                         <p className="text-xs text-muted-foreground">Valor Movimentado</p>
-                        <p className="font-medium">R$ {Number(viewingMovement.value).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</p>
+                        <p className="font-medium">{formatCurrency(Number(viewingMovement.value))}</p>
                       </div>
                     )}
                     {viewingMovement.reason && (

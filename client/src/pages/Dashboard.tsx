@@ -13,19 +13,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogD
 import { useAuth } from "@/_core/hooks/useAuth";
 import { toast } from "sonner";
 import { Textarea } from "@/components/ui/textarea";
-
-const formatCurrency = (value: number) =>
-  new Intl.NumberFormat("pt-BR", {
-    style: "currency",
-    currency: "BRL",
-  }).format(value);
-
-const formatCurrencyCompact = (value: number) =>
-  new Intl.NumberFormat("pt-BR", {
-    style: "currency",
-    currency: "BRL",
-    notation: "compact",
-  }).format(value);
+import { useCurrency, type CurrencyCode } from "@/contexts/CurrencyContext";
 
 const sendEmailNotification = (to: string, subject: string, body: string) => {
   const mailtoLink = `mailto:${to}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
@@ -83,6 +71,13 @@ const MOVEMENT_PERIOD_OPTIONS = [
 
 const INVENTORY_SUGGESTION_PERIODS = [1, 2, 3, 6, 12, 24] as const;
 
+const DASHBOARD_CURRENCY_OPTIONS: { code: CurrencyCode; label: string }[] = [
+  { code: "BRL", label: "Real (BRL)" },
+  { code: "EUR", label: "Euro (EUR)" },
+  { code: "USD", label: "Dólar (USD)" },
+  { code: "CNY", label: "Renminbi (RMB/CNY)" },
+];
+
 // Helper para processar datas do Firestore (Timestamp) ou Strings ISO
 const parseDate = (value: any): Date => {
   if (!value) return new Date();
@@ -133,6 +128,25 @@ const getMovementDayKey = (value: any): string | null => {
 };
 
 export default function Dashboard() {
+  const { formatCurrency, updateDisplayCurrency, settings: currencySettings } = useCurrency();
+  const availableCurrencyOptions = DASHBOARD_CURRENCY_OPTIONS.filter(option =>
+    option.code === "BRL" || currencySettings.exchangeRates[option.code] > 0
+  );
+  const handleDashboardCurrencyChange = async (value: string) => {
+    const selectedOption = availableCurrencyOptions.find(option => option.code === value);
+    if (!selectedOption) {
+      toast.error("Selecione uma moeda com taxa de conversão configurada.");
+      return;
+    }
+
+    try {
+      await updateDisplayCurrency(selectedOption.code);
+    } catch (error) {
+      console.error("Erro ao alterar a moeda de exibição:", error);
+      toast.error(error instanceof Error ? error.message : "Não foi possível alterar a moeda de exibição.");
+    }
+  };
+  const dashboardCurrency = currencySettings.displayCurrency;
   const { user } = useAuth();
   const [, setLocation] = useLocation();
   const [depreciationType, setDepreciationType] = useState<'fiscal' | 'corporate'>('fiscal');
@@ -149,12 +163,12 @@ export default function Dashboard() {
   const [isDailyMovementExpanded, setIsDailyMovementExpanded] = useState(false);
   const [isAssetsExpanded, setIsAssetsExpanded] = useState(false);
   const [isScheduleAnalysisExpanded, setIsScheduleAnalysisExpanded] = useState(false);
+  const [isMonthlyScheduleExpanded, setIsMonthlyScheduleExpanded] = useState(false);
   const [isMovementsExpanded, setIsMovementsExpanded] = useState(false);
   const [expandedRecentMovementTypes, setExpandedRecentMovementTypes] = useState<Record<string, boolean>>({});
   const [depreciationModalData, setDepreciationModalData] = useState<any | null>(null);
   const [selectedMonthDrilldown, setSelectedMonthDrilldown] = useState<{ monthIndex: number, year: number, schedules: any[] } | null>(null);
   const [selectedDayDrilldown, setSelectedDayDrilldown] = useState<{ day: number, schedules: any[] } | null>(null);
-  const [selectedStatusDrilldown, setSelectedStatusDrilldown] = useState<{ status: string, scheduleStatus: string, assets: any[] } | null>(null);
 
   const [projects, setProjects] = useState<any[]>([]);
   const [costCenters, setCostCenters] = useState<any[]>([]);
@@ -1072,6 +1086,93 @@ export default function Dashboard() {
     return { inMonthly, outMonthly };
   }, [depreciationModalData, assets, expenses, assetClasses, depreciationType]);
 
+  const currentScheduleYear = new Date().getFullYear();
+  const monthlyScheduleChartData = Array.from({ length: 12 }, (_, monthIndex) => {
+    const monthName = new Date(currentScheduleYear, monthIndex, 1).toLocaleString('pt-BR', { month: 'short' });
+    const monthSchedules = schedules.filter(schedule => {
+      const date = parseDate(schedule.date);
+      return date.getFullYear() === currentScheduleYear && date.getMonth() === monthIndex;
+    });
+    const countAssetsForStatus = (status: keyof typeof SCHEDULE_STATUS_LABELS) =>
+      new Set(monthSchedules
+        .filter(schedule => schedule.status === status)
+        .flatMap(schedule => getScheduleAssetIds(schedule)))
+        .size;
+    const pendingCount = countAssetsForStatus('pending');
+    const completedCount = countAssetsForStatus('completed');
+    const filteredCount = scheduleStatusFilter === 'all' ? 0 : countAssetsForStatus(scheduleStatusFilter);
+
+    return {
+      name: monthName.charAt(0).toUpperCase() + monthName.slice(1),
+      pending: pendingCount,
+      completed: completedCount,
+      filtered: filteredCount,
+      monthIndex
+    };
+  });
+
+  const handleMonthlyScheduleClick = (monthIndex: number, status: 'all' | keyof typeof SCHEDULE_STATUS_LABELS) => {
+    const monthSchedules = schedules.filter(schedule => {
+      const date = parseDate(schedule.date);
+      return date.getFullYear() === currentScheduleYear
+        && date.getMonth() === monthIndex
+        && (status === 'all' || schedule.status === status);
+    });
+    setSelectedMonthDrilldown({ monthIndex, year: currentScheduleYear, schedules: monthSchedules });
+  };
+
+  const renderMonthlyScheduleChart = (expanded = false) => (
+    <div className={`${expanded ? 'h-[min(70vh,600px)]' : 'h-[300px]'} w-full`}>
+      <ResponsiveContainer width="100%" height="100%">
+        <BarChart data={monthlyScheduleChartData} margin={{ top: 20, right: 30, left: 0, bottom: 5 }}>
+          <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
+          <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontSize: expanded ? 14 : 12 }} />
+          <YAxis axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontSize: expanded ? 14 : 12 }} allowDecimals={false} />
+          <Legend wrapperStyle={{ fontSize: expanded ? 14 : 12, paddingTop: 10 }} />
+          <RechartsTooltip
+            cursor={{ fill: '#f1f5f9' }}
+            contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }}
+          />
+          {scheduleStatusFilter === 'all' ? (
+            <Bar
+              dataKey="pending"
+              name="Ativos Pendentes"
+              fill="#f97316"
+              radius={[4, 4, 0, 0]}
+              cursor="pointer"
+              onClick={(data) => handleMonthlyScheduleClick(data.monthIndex, 'pending')}
+            >
+              <LabelList dataKey="pending" position="top" style={{ fill: '#64748b', fontSize: expanded ? 14 : 12 }} formatter={(value: number) => value > 0 ? value : ''} />
+            </Bar>
+          ) : null}
+          {scheduleStatusFilter === 'all' ? (
+            <Bar
+              dataKey="completed"
+              name="Ativos Concluídos"
+              fill="#22c55e"
+              radius={[4, 4, 0, 0]}
+              cursor="pointer"
+              onClick={(data) => handleMonthlyScheduleClick(data.monthIndex, 'completed')}
+            >
+              <LabelList dataKey="completed" position="top" style={{ fill: '#64748b', fontSize: expanded ? 14 : 12 }} formatter={(value: number) => value > 0 ? value : ''} />
+            </Bar>
+          ) : (
+            <Bar
+              dataKey="filtered"
+              name={`Ativos ${SCHEDULE_STATUS_LABELS[scheduleStatusFilter]}`}
+              fill={scheduleStatusFilter === 'pending' ? '#f97316' : scheduleStatusFilter === 'completed' ? '#22c55e' : '#a855f7'}
+              radius={[4, 4, 0, 0]}
+              cursor="pointer"
+              onClick={(data) => handleMonthlyScheduleClick(data.monthIndex, scheduleStatusFilter)}
+            >
+              <LabelList dataKey="filtered" position="top" style={{ fill: '#64748b', fontSize: expanded ? 14 : 12 }} formatter={(value: number) => value > 0 ? value : ''} />
+            </Bar>
+          )}
+        </BarChart>
+      </ResponsiveContainer>
+    </div>
+  );
+
   if (isLoading) {
     return (
       <div className="flex items-center justify-center h-96">
@@ -1091,7 +1192,7 @@ export default function Dashboard() {
 
       {/* Seção Imobilizado */}
       <div className="space-y-4 animate-in fade-in duration-500">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div 
                 className="flex items-center gap-2 cursor-pointer select-none"
                 onClick={() => setIsAssetsExpanded(!isAssetsExpanded)}
@@ -1102,14 +1203,29 @@ export default function Dashboard() {
                 </div>
                 <h2 className="text-xl font-semibold text-slate-700">Gestão do Imobilizado (Ativos)</h2>
             </div>
-            <Button 
-                variant="ghost" 
-                size="sm" 
-                onClick={() => setDepreciationType(prev => prev === 'fiscal' ? 'corporate' : 'fiscal')}
-                className="text-xs text-slate-400 hover:text-slate-600"
-            >
-                {depreciationType === 'fiscal' ? 'Visão Fiscal' : 'Visão Societária'}
-            </Button>
+            <div className="flex items-center gap-2">
+                <Select
+                    value={dashboardCurrency}
+                    onValueChange={handleDashboardCurrencyChange}
+                >
+                    <SelectTrigger className="w-[150px]" aria-label="Moeda exibida no dashboard">
+                        <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                        {availableCurrencyOptions.map(option => (
+                            <SelectItem key={option.code} value={option.code}>{option.label}</SelectItem>
+                        ))}
+                    </SelectContent>
+                </Select>
+                <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setDepreciationType(prev => prev === 'fiscal' ? 'corporate' : 'fiscal')}
+                    className="text-xs text-slate-400 hover:text-slate-600"
+                >
+                    {depreciationType === 'fiscal' ? 'Visão Fiscal' : 'Visão Societária'}
+                </Button>
+            </div>
         </div>
 
         {isAssetsExpanded && (
@@ -1571,7 +1687,7 @@ export default function Dashboard() {
           {depreciationModalData && (
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mt-4">
               <div className="col-span-1">
-                <h4 className="font-semibold mb-2">Fluxo de Valor (R$)</h4>
+                <h4 className="font-semibold mb-2">Fluxo de Valor ({dashboardCurrency})</h4>
                 <div className="h-[250px] w-full">
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart data={[{ name: 'Fluxo', Entradas: depreciationModalData.entradas, Saídas: depreciationModalData.saidas }]}>
@@ -1581,10 +1697,10 @@ export default function Dashboard() {
                       <RechartsTooltip formatter={(val: number) => formatCurrency(val)} />
                       <Legend />
                       <Bar dataKey="Entradas" fill="#22c55e" radius={[4, 4, 0, 0]}>
-                        <LabelList dataKey="Entradas" position="top" formatter={(val: number) => val > 0 ? formatCurrencyCompact(val) : ''} style={{ fontSize: 11, fill: '#166534' }} />
+                        <LabelList dataKey="Entradas" position="top" formatter={(val: number) => val > 0 ? formatCurrency(val, true) : ''} style={{ fontSize: 11, fill: '#166534' }} />
                       </Bar>
                       <Bar dataKey="Saídas" fill="#ef4444" radius={[4, 4, 0, 0]}>
-                        <LabelList dataKey="Saídas" position="top" formatter={(val: number) => val > 0 ? formatCurrencyCompact(val) : ''} style={{ fontSize: 11, fill: '#991b1b' }} />
+                        <LabelList dataKey="Saídas" position="top" formatter={(val: number) => val > 0 ? formatCurrency(val, true) : ''} style={{ fontSize: 11, fill: '#991b1b' }} />
                       </Bar>
                     </BarChart>
                   </ResponsiveContainer>
@@ -1691,135 +1807,72 @@ export default function Dashboard() {
                 {/* Gráfico de Agendamentos por Mês */}
                 <Card>
                     <CardHeader className="flex flex-col items-start gap-3 pb-2 xl:flex-row xl:items-center xl:justify-between">
-                        <CardTitle className="text-lg font-semibold text-slate-700">Agendamentos por Mês ({new Date().getFullYear()})</CardTitle>
+                        <CardTitle className="text-lg font-semibold text-slate-700">Ativos Agendados por Mês ({currentScheduleYear})</CardTitle>
                         <div className="flex w-full items-center justify-between gap-2 xl:w-auto">
-                            <span id="schedule-status-filter-label" className="text-sm text-slate-500">Status</span>
-                            <Select
-                                value={scheduleStatusFilter}
-                                onValueChange={(value) => {
-                                    if (value === 'all') setScheduleStatusFilter(value);
-                                    else if (value === 'pending' || value === 'completed' || value === 'waiting_approval') {
-                                        setScheduleStatusFilter(value);
-                                    }
-                                }}
+                            <div className="flex items-center gap-2">
+                                <span id="schedule-status-filter-label" className="text-sm text-slate-500">Status</span>
+                                <Select
+                                    value={scheduleStatusFilter}
+                                    onValueChange={(value) => {
+                                        if (value === 'all') setScheduleStatusFilter(value);
+                                        else if (value === 'pending' || value === 'completed' || value === 'waiting_approval') {
+                                            setScheduleStatusFilter(value);
+                                        }
+                                    }}
+                                >
+                                    <SelectTrigger aria-labelledby="schedule-status-filter-label" className="w-[160px]">
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value="all">Todos</SelectItem>
+                                        <SelectItem value="pending">Pendente</SelectItem>
+                                        <SelectItem value="completed">Concluído</SelectItem>
+                                        <SelectItem value="waiting_approval">Em Aprovação</SelectItem>
+                                    </SelectContent>
+                                </Select>
+                            </div>
+                            <Button
+                                type="button"
+                                size="icon"
+                                variant="outline"
+                                onClick={() => setIsMonthlyScheduleExpanded(true)}
+                                aria-label="Expandir gráfico de agendamentos por mês"
                             >
-                                <SelectTrigger aria-labelledby="schedule-status-filter-label" className="w-[160px]">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="all">Todos</SelectItem>
-                                    <SelectItem value="pending">Pendente</SelectItem>
-                                    <SelectItem value="completed">Concluído</SelectItem>
-                                    <SelectItem value="waiting_approval">Em Aprovação</SelectItem>
-                                </SelectContent>
-                            </Select>
+                                <Maximize size={14} />
+                            </Button>
                         </div>
                     </CardHeader>
                     <CardContent>
-                        <div className="h-[300px] w-full">
-                            <ResponsiveContainer width="100%" height="100%">
-                                <BarChart
-                                    data={(() => {
-                                        const currentYear = new Date().getFullYear();
-                                        const months = Array.from({ length: 12 }, (_, i) => i);
-                                        return months.map(monthIndex => {
-                                            const monthName = new Date(currentYear, monthIndex, 1).toLocaleString('pt-BR', { month: 'short' });
-                                            const count = schedules.filter(s => {
-                                                const d = parseDate(s.date);
-                                                return d.getFullYear() === currentYear && d.getMonth() === monthIndex;
-                                            }).length;
-                                            const pendingCount = schedules.filter(s => {
-                                                const d = parseDate(s.date);
-                                                return d.getFullYear() === currentYear
-                                                    && d.getMonth() === monthIndex
-                                                    && s.status === 'pending';
-                                            }).length;
-                                            const filteredCount = scheduleStatusFilter === 'all'
-                                                ? count
-                                                : schedules.filter(s => {
-                                                    const d = parseDate(s.date);
-                                                    return d.getFullYear() === currentYear
-                                                        && d.getMonth() === monthIndex
-                                                        && s.status === scheduleStatusFilter;
-                                                }).length;
-                                            return { name: monthName.charAt(0).toUpperCase() + monthName.slice(1), value: count, pending: pendingCount, filtered: filteredCount, monthIndex };
-                                        });
-                                    })()}
-                                    margin={{ top: 20, right: 30, left: 0, bottom: 5 }}
-                                >
-                                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
-                                    <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontSize: 12 }} />
-                                    <YAxis axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontSize: 12 }} allowDecimals={false} />
-                                    <Legend wrapperStyle={{ fontSize: 12, paddingTop: 10 }} />
-                                    <RechartsTooltip 
-                                        cursor={{ fill: '#f1f5f9' }}
-                                        contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }}
-                                    />
-                                    {scheduleStatusFilter === 'all' && (
-                                    <Bar 
-                                        dataKey="value" 
-                                        name="Agendamentos" 
-                                        fill="#8b5cf6" 
-                                        radius={[4, 4, 0, 0]}
-                                        cursor="pointer"
-                                        onClick={(data) => {
-                                            const currentYear = new Date().getFullYear();
-                                            const monthSchedules = schedules.filter(s => {
-                                                const d = parseDate(s.date);
-                                                return d.getFullYear() === currentYear && d.getMonth() === data.monthIndex;
-                                            });
-                                            setSelectedMonthDrilldown({ monthIndex: data.monthIndex, year: currentYear, schedules: monthSchedules });
-                                        }}
-                                    >
-                                        <LabelList dataKey="value" position="top" style={{ fill: '#64748b', fontSize: 12 }} formatter={(val: number) => val > 0 ? val : ''} />
-                                    </Bar>
-                                    )}
-                                    {scheduleStatusFilter === 'all' ? (
-                                    <Bar
-                                        dataKey="pending"
-                                        name="Agendamentos Pendentes"
-                                        fill="#f97316"
-                                        radius={[4, 4, 0, 0]}
-                                        cursor="pointer"
-                                        onClick={(data) => {
-                                            const currentYear = new Date().getFullYear();
-                                            const pendingMonthSchedules = schedules.filter(s => {
-                                                const d = parseDate(s.date);
-                                                return d.getFullYear() === currentYear
-                                                    && d.getMonth() === data.monthIndex
-                                                    && s.status === 'pending';
-                                            });
-                                            setSelectedMonthDrilldown({ monthIndex: data.monthIndex, year: currentYear, schedules: pendingMonthSchedules });
-                                        }}
-                                    >
-                                        <LabelList dataKey="pending" position="top" style={{ fill: '#64748b', fontSize: 12 }} formatter={(val: number) => val > 0 ? val : ''} />
-                                    </Bar>
-                                    ) : (
-                                    <Bar
-                                        dataKey="filtered"
-                                        name={SCHEDULE_STATUS_LABELS[scheduleStatusFilter]}
-                                        fill={scheduleStatusFilter === 'pending' ? '#f97316' : scheduleStatusFilter === 'completed' ? '#22c55e' : '#a855f7'}
-                                        radius={[4, 4, 0, 0]}
-                                        cursor="pointer"
-                                        onClick={(data) => {
-                                            const currentYear = new Date().getFullYear();
-                                            const monthSchedules = schedules.filter(s => {
-                                                const d = parseDate(s.date);
-                                                return d.getFullYear() === currentYear
-                                                    && d.getMonth() === data.monthIndex
-                                                    && s.status === scheduleStatusFilter;
-                                            });
-                                            setSelectedMonthDrilldown({ monthIndex: data.monthIndex, year: currentYear, schedules: monthSchedules });
-                                        }}
-                                    >
-                                        <LabelList dataKey="filtered" position="top" style={{ fill: '#64748b', fontSize: 12 }} formatter={(val: number) => val > 0 ? val : ''} />
-                                    </Bar>
-                                    )}
-                                </BarChart>
-                            </ResponsiveContainer>
-                        </div>
+                        {renderMonthlyScheduleChart()}
                     </CardContent>
                 </Card>
+
+                {isMonthlyScheduleExpanded && (
+                    <Dialog open={isMonthlyScheduleExpanded} onOpenChange={setIsMonthlyScheduleExpanded}>
+                        <DialogContent
+                            className="h-[85vh] max-h-[85vh] w-[95vw] max-w-[1400px] gap-0 overflow-hidden p-0"
+                            showCloseButton={false}
+                        >
+                            <DialogHeader className="flex flex-row items-center justify-between border-b bg-slate-50 p-4">
+                                <DialogTitle className="text-lg font-semibold text-slate-700">
+                                    Ativos Agendados por Mês ({currentScheduleYear})
+                                </DialogTitle>
+                                <Button
+                                    type="button"
+                                    size="icon"
+                                    variant="outline"
+                                    onClick={() => setIsMonthlyScheduleExpanded(false)}
+                                    aria-label="Fechar visualização expandida"
+                                >
+                                    <Minimize size={16} />
+                                </Button>
+                            </DialogHeader>
+                            <div className="min-h-0 flex-1 p-4">
+                                {renderMonthlyScheduleChart(true)}
+                            </div>
+                        </DialogContent>
+                    </Dialog>
+                )}
 
                 {/* Gráfico de Status dos Agendamentos */}
                 <Card>
@@ -2124,7 +2177,6 @@ export default function Dashboard() {
         if (!open) {
             setSelectedMonthDrilldown(null);
             setSelectedDayDrilldown(null);
-            setSelectedStatusDrilldown(null);
         }
       }}>
         <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
@@ -2135,99 +2187,98 @@ export default function Dashboard() {
                             <ChevronLeft className="h-5 w-5" />
                         </Button>
                     )}
-                    {selectedStatusDrilldown
-                        ? `Ativos com Status: ${selectedStatusDrilldown.status.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase())}`
-                        : selectedDayDrilldown 
-                        ? `Ativos por Status - ${selectedDayDrilldown.day}/${selectedMonthDrilldown?.monthIndex! + 1}/${selectedMonthDrilldown?.year}`
-                        : `Agendamentos de ${new Date(selectedMonthDrilldown?.year || 0, selectedMonthDrilldown?.monthIndex || 0, 1).toLocaleString('pt-BR', { month: 'long', year: 'numeric' })}`
+                    {selectedDayDrilldown
+                        ? `Ativos do Dia - ${selectedDayDrilldown.day}/${selectedMonthDrilldown!.monthIndex + 1}/${selectedMonthDrilldown!.year}`
+                        : `Ativos agendados em ${new Date(selectedMonthDrilldown?.year || 0, selectedMonthDrilldown?.monthIndex || 0, 1).toLocaleString('pt-BR', { month: 'long', year: 'numeric' })}`
                     }
                 </DialogTitle>
             </DialogHeader>
             
             <div className="w-full mt-4">
-                {selectedStatusDrilldown ? (
-                    <div className="h-full overflow-y-auto border rounded-md">
-                        <Table>
+                {selectedDayDrilldown ? (
+                    <div className="h-full overflow-auto border rounded-md">
+                        <Table className="min-w-[1000px]">
                             <TableHeader>
                                 <TableRow>
                                     <TableHead>Nome do Ativo</TableHead>
                                     <TableHead>Nº Ativo</TableHead>
                                     <TableHead>Nº Plaqueta</TableHead>
                                     <TableHead>Responsável</TableHead>
+                                    <TableHead>Status do Agendamento</TableHead>
+                                    <TableHead>Verificação</TableHead>
+                                    <TableHead>Observações</TableHead>
+                                    <TableHead>Data e Hora</TableHead>
+                                    <TableHead>Localização</TableHead>
                                 </TableRow>
                             </TableHeader>
                             <TableBody>
-                                {selectedStatusDrilldown.assets.map(asset => (
-                                    <TableRow key={asset.id}>
-                                        <TableCell>{asset.name}</TableCell>
-                                        <TableCell>{asset.assetNumber || '-'}</TableCell>
-                                        <TableCell>{asset.tagNumber || '-'}</TableCell>
-                                        <TableCell>
-                                            {(() => {
-                                                const schedule = selectedDayDrilldown?.schedules.find(s =>
-                                                    s.status === selectedStatusDrilldown.scheduleStatus
-                                                    && getScheduleAssetIds(s).includes(String(asset.id))
-                                                );
-                                                if (!schedule) return '-';
-                                                return schedule.userIds.map((uid: string) => users.find(u => u.id === uid)?.name).filter(Boolean).join(', ');
-                                            })()}
+                                {assets.filter(asset => selectedDayDrilldown.schedules.some(item =>
+                                    getScheduleAssetIds(item).includes(String(asset.id))
+                                )).map(asset => {
+                                    const schedule = selectedDayDrilldown?.schedules.find(item =>
+                                        getScheduleAssetIds(item).includes(String(asset.id))
+                                    );
+                                    const inventoryResult = Array.isArray(schedule?.results)
+                                        ? schedule.results.find((result: any) => String(result.assetId) === String(asset.id))
+                                        : undefined;
+                                    const location = inventoryResult?.location;
+                                    const inventoryDateValue = location?.capturedAt
+                                        || schedule?.completedAt
+                                        || schedule?.approvedAt
+                                        || schedule?.date;
+                                    const inventoryDate = inventoryDateValue ? parseDate(inventoryDateValue) : null;
+                                    const responsibleUsers = Array.isArray(schedule?.userIds)
+                                        ? schedule.userIds.map((uid: string) => users.find(user => user.id === uid)?.name).filter(Boolean).join(', ')
+                                        : '';
+
+                                    return (
+                                        <TableRow key={asset.id}>
+                                            <TableCell>{asset.name}</TableCell>
+                                            <TableCell>{asset.assetNumber || '-'}</TableCell>
+                                            <TableCell>{asset.tagNumber || '-'}</TableCell>
+                                            <TableCell>{responsibleUsers || '-'}</TableCell>
+                                            <TableCell>
+                                                {ASSET_SCHEDULE_STATUS_CHART.find(item => item.status === schedule?.status)?.label || '-'}
+                                            </TableCell>
+                                            <TableCell>
+                                                {typeof inventoryResult?.verified === 'boolean'
+                                                    ? inventoryResult.verified ? 'Verificado' : 'Não verificado'
+                                                    : '-'}
+                                            </TableCell>
+                                            <TableCell className="max-w-[220px] whitespace-normal">
+                                                {inventoryResult?.observations || '-'}
+                                            </TableCell>
+                                            <TableCell className="whitespace-nowrap">
+                                                {inventoryDate && Number.isFinite(inventoryDate.getTime())
+                                                    ? inventoryDate.toLocaleString('pt-BR')
+                                                    : '-'}
+                                            </TableCell>
+                                            <TableCell>
+                                                {location && Number.isFinite(Number(location.latitude)) && Number.isFinite(Number(location.longitude)) ? (
+                                                    <a
+                                                        href={`https://www.google.com/maps?q=${location.latitude},${location.longitude}`}
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                        className="whitespace-nowrap text-blue-600 hover:underline"
+                                                    >
+                                                        Abrir no Mapa
+                                                    </a>
+                                                ) : '-'}
+                                            </TableCell>
+                                        </TableRow>
+                                    );
+                                })}
+                                {!assets.some(asset => selectedDayDrilldown.schedules.some(item =>
+                                    getScheduleAssetIds(item).includes(String(asset.id))
+                                )) && (
+                                    <TableRow>
+                                        <TableCell colSpan={9} className="py-8 text-center text-muted-foreground">
+                                            Nenhum ativo encontrado para este dia.
                                         </TableCell>
                                     </TableRow>
-                                ))}
+                                )}
                             </TableBody>
                         </Table>
-                    </div>
-                ) : selectedDayDrilldown ? (
-                    <div className="space-y-8">
-                        <div className="h-[400px] w-full">
-                        <h4 className="text-sm font-semibold text-slate-700 mb-4">Status dos Ativos</h4>
-                        <ResponsiveContainer width="100%" height="100%">
-                        <BarChart
-                            data={(() => {
-                                return ASSET_SCHEDULE_STATUS_CHART.map(({ status, label, color }) => {
-                                    const scheduledAssetIds = new Set(
-                                        selectedDayDrilldown.schedules
-                                            .filter(schedule => schedule.status === status)
-                                            .flatMap(schedule => getScheduleAssetIds(schedule))
-                                    );
-                                    const statusAssets = assets.filter(asset => scheduledAssetIds.has(String(asset.id)));
-                                    return { status, displayName: label, value: statusAssets.length, fill: color };
-                                });
-                            })()}
-                            layout="vertical"
-                            margin={{ top: 5, right: 30, left: 100, bottom: 5 }}
-                        >
-                            <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#e2e8f0" />
-                            <XAxis type="number" hide />
-                            <YAxis dataKey="displayName" type="category" width={150} tick={{ fill: '#64748b', fontSize: 12 }} />
-                            <RechartsTooltip cursor={{ fill: '#f1f5f9' }} contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }} />
-                            <Bar 
-                                dataKey="value" 
-                                name="Ativos" 
-                                radius={[0, 4, 4, 0]}
-                                cursor="pointer"
-                                onClick={(data) => {
-                                    const scheduledAssetIds = new Set(
-                                        selectedDayDrilldown.schedules
-                                            .filter(schedule => schedule.status === data.status)
-                                            .flatMap(schedule => getScheduleAssetIds(schedule))
-                                    );
-                                    const statusAssets = assets.filter(asset => scheduledAssetIds.has(String(asset.id)));
-                                    setSelectedStatusDrilldown({
-                                        status: data.displayName,
-                                        scheduleStatus: data.status,
-                                        assets: statusAssets
-                                    });
-                                }}
-                            >
-                                <LabelList dataKey="value" position="right" style={{ fill: '#64748b', fontSize: 12 }} />
-                                {ASSET_SCHEDULE_STATUS_CHART.map(({ status, color }) => (
-                                    <Cell key={status} fill={color} />
-                                ))}
-                            </Bar>
-                        </BarChart>
-                        </ResponsiveContainer>
-                        </div>
                     </div>
                 ) : (
                     <div className="h-[400px] w-full">
@@ -2239,7 +2290,8 @@ export default function Dashboard() {
                                 return Array.from({ length: daysInMonth }, (_, i) => {
                                     const day = i + 1;
                                     const daySchedules = selectedMonthDrilldown.schedules.filter(s => parseDate(s.date).getDate() === day);
-                                    return { name: day.toString(), value: daySchedules.length, day, schedules: daySchedules };
+                                    const assetCount = new Set(daySchedules.flatMap(schedule => getScheduleAssetIds(schedule))).size;
+                                    return { name: day.toString(), value: assetCount, day, schedules: daySchedules };
                                 });
                             })()}
                             margin={{ top: 20, right: 30, left: 0, bottom: 5 }}
@@ -2250,7 +2302,7 @@ export default function Dashboard() {
                             <RechartsTooltip cursor={{ fill: '#f1f5f9' }} contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }} />
                             <Bar 
                                 dataKey="value" 
-                                name="Agendamentos" 
+                                name="Ativos"
                                 fill="#3b82f6" 
                                 radius={[4, 4, 0, 0]}
                                 cursor="pointer"

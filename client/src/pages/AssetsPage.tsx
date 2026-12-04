@@ -17,8 +17,10 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import AssetCalculations from "./AssetCalculations";
 import * as XLSX from "xlsx";
 import { useLocation, Link } from "wouter";
+import { useCurrency } from "@/contexts/CurrencyContext";
 
 export default function AssetsPage() {
+  const { formatCurrency } = useCurrency();
   const [, setLocation] = useLocation();
   const { user } = useAuth();
   const [projects, setProjects] = useState<any[]>([]);
@@ -925,9 +927,7 @@ export default function AssetsPage() {
                 <div className="col-span-2 space-y-1 text-right">
                   <label className="text-sm font-medium text-muted-foreground uppercase tracking-wider">Total Acumulado (Composição)</label>
                   <p className="text-base font-medium">
-                    {totalAssetValue 
-                      ? `R$ ${totalAssetValue.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` 
-                      : "-"}
+                    {totalAssetValue ? formatCurrency(totalAssetValue) : "-"}
                   </p>
                 </div>
                 <div className="col-span-9 space-y-1">
@@ -964,7 +964,7 @@ export default function AssetsPage() {
                         <span>Cenário Fiscal ({effectiveUsefulLife} anos)</span>
                         <span className="text-xs text-muted-foreground font-normal">
                             {effectiveUsefulLife > 0 ? (
-                                `${effectiveUsefulLife} * 12 = ${effectiveUsefulLife * 12} meses | R$ ${totalAssetValue.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} / ${effectiveUsefulLife * 12} = R$ ${fiscal.monthly.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                                `${effectiveUsefulLife} * 12 = ${effectiveUsefulLife * 12} meses | ${formatCurrency(totalAssetValue)} / ${effectiveUsefulLife * 12} = ${formatCurrency(fiscal.monthly)}`
                             ) : (
                                 "Vida útil não definida"
                             )}
@@ -973,19 +973,19 @@ export default function AssetsPage() {
                     <div className="grid grid-cols-3 gap-4">
                         <div className="space-y-1">
                             <label className="text-sm font-medium text-muted-foreground uppercase tracking-wider">Deprec. Mês</label>
-                            <p className="text-base font-medium">R$ {fiscal.monthly.toLocaleString('pt-BR', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</p>
+                            <p className="text-base font-medium">{formatCurrency(fiscal.monthly)}</p>
                         </div>
                         <div className="space-y-1">
                             <label className="text-sm font-medium text-muted-foreground uppercase tracking-wider">
                               Deprec. Acum. <span className="normal-case text-xs ml-1">({fiscal.monthsAccumulated}/{fiscal.totalMonths})</span>
                             </label>
                             <p className="text-base font-medium">
-                              R$ {fiscal.accumulated.toLocaleString('pt-BR', {minimumFractionDigits: 2, maximumFractionDigits: 2})}
+                              {formatCurrency(fiscal.accumulated)}
                             </p>
                         </div>
                         <div className="space-y-1">
                             <label className="text-sm font-medium text-muted-foreground uppercase tracking-wider">Valor Residual</label>
-                            <p className="text-lg font-bold text-blue-700">R$ {fiscal.residual.toLocaleString('pt-BR', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</p>
+                            <p className="text-lg font-bold text-blue-700">{formatCurrency(fiscal.residual)}</p>
                         </div>
                     </div>
                 </div>
@@ -996,7 +996,7 @@ export default function AssetsPage() {
                         <span>Cenário Societário ({effectiveCorporateLife} anos)</span>
                         <span className="text-xs text-muted-foreground font-normal">
                             {effectiveCorporateLife > 0 ? (
-                                `${effectiveCorporateLife} * 12 = ${effectiveCorporateLife * 12} meses | R$ ${totalAssetValue.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} / ${effectiveCorporateLife * 12} = R$ ${corporate.monthly.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                                `${effectiveCorporateLife} * 12 = ${effectiveCorporateLife * 12} meses | ${formatCurrency(totalAssetValue)} / ${effectiveCorporateLife * 12} = ${formatCurrency(corporate.monthly)}`
                             ) : (
                                 "Vida útil não definida"
                             )}
@@ -1005,19 +1005,19 @@ export default function AssetsPage() {
                     <div className="grid grid-cols-3 gap-4">
                         <div className="space-y-1">
                             <label className="text-sm font-medium text-muted-foreground uppercase tracking-wider">Deprec. Mês</label>
-                            <p className="text-base font-medium">R$ {corporate.monthly.toLocaleString('pt-BR', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</p>
+                            <p className="text-base font-medium">{formatCurrency(corporate.monthly)}</p>
                         </div>
                         <div className="space-y-1">
                             <label className="text-sm font-medium text-muted-foreground uppercase tracking-wider">
                               Deprec. Acum. <span className="normal-case text-xs ml-1">({corporate.monthsAccumulated}/{corporate.totalMonths})</span>
                             </label>
                             <p className="text-base font-medium">
-                              R$ {corporate.accumulated.toLocaleString('pt-BR', {minimumFractionDigits: 2, maximumFractionDigits: 2})}
+                              {formatCurrency(corporate.accumulated)}
                             </p>
                         </div>
                         <div className="space-y-1">
                             <label className="text-sm font-medium text-muted-foreground uppercase tracking-wider">Valor Residual</label>
-                            <p className="text-lg font-bold text-green-700">R$ {corporate.residual.toLocaleString('pt-BR', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</p>
+                            <p className="text-lg font-bold text-green-700">{formatCurrency(corporate.residual)}</p>
                         </div>
                     </div>
                 </div>
@@ -1058,7 +1058,7 @@ export default function AssetsPage() {
                               <TableCell className="text-base text-muted-foreground">-</TableCell>
                               <TableCell className="text-base text-center">-</TableCell>
                               <TableCell className="text-right text-base font-medium">
-                                R$ {Number(viewingAsset.value).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                {formatCurrency(Number(viewingAsset.value))}
                               </TableCell>
                               <TableCell className="text-right">
                                 <span className="text-xs text-muted-foreground bg-slate-100 px-2 py-1 rounded border">Saldo Inicial</span>
@@ -1088,7 +1088,7 @@ export default function AssetsPage() {
                                 ) : "-"}
                               </TableCell>
                               <TableCell className="text-right text-base">
-                                R$ {Number(item.amount || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                {formatCurrency(Number(item.amount || 0))}
                               </TableCell>
                               <TableCell className="text-right">
                                 <Button 
@@ -1114,7 +1114,7 @@ export default function AssetsPage() {
                           <TableRow>
                             <TableCell colSpan={4} className="text-base">Total Acumulado</TableCell>
                             <TableCell className="text-right text-base" colSpan={2}>
-                              R$ {getAssetValue(viewingAsset).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                              {formatCurrency(getAssetValue(viewingAsset))}
                             </TableCell>
                           </TableRow>
                         </tfoot>
@@ -1219,7 +1219,7 @@ export default function AssetsPage() {
                             <div className="flex flex-col gap-1 mb-4">
                               <h4 className="font-medium text-xl">{title}</h4>
                               <div className="text-base text-muted-foreground">
-                                Vida Útil: {years} anos | Deprec. Mensal: <strong>R$ {data.monthlyDepreciation.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                                Vida Útil: {years} anos | Deprec. Mensal: <strong>{formatCurrency(data.monthlyDepreciation)}</strong>
                               </div>
                             </div>
                             <div className="rounded-md border">
@@ -1236,9 +1236,9 @@ export default function AssetsPage() {
                                   {data.rows.map((row: any, index: number) => (
                                     <TableRow key={index} className={row.isDepreciated ? "bg-green-200 font-bold mb-6 hover:bg-green-300" : ""}>
                                       <TableCell className="capitalize text-sm">{row.month}</TableCell>
-                                      <TableCell className="text-right text-sm">R$ {row.initial.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
-                                      <TableCell className="text-right text-sm">R$ {row.monthly.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
-                                      <TableCell className="text-right text-sm">R$ {row.final.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
+                                      <TableCell className="text-right text-sm">{formatCurrency(row.initial)}</TableCell>
+                                      <TableCell className="text-right text-sm">{formatCurrency(row.monthly)}</TableCell>
+                                      <TableCell className="text-right text-sm">{formatCurrency(row.final)}</TableCell>
                                     </TableRow>
                                   ))}
                                 </TableBody>
@@ -1555,7 +1555,7 @@ export default function AssetsPage() {
                                 </div>
                             </TableCell>
                             <TableCell className="text-right font-bold text-base py-2">
-                                R$ {groupTotal.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                {formatCurrency(groupTotal)}
                             </TableCell>
                             <TableCell colSpan={3} className="py-2"></TableCell>
                         </TableRow>
@@ -1581,7 +1581,7 @@ export default function AssetsPage() {
                           )}
                         </TableCell>
                         <TableCell className="text-base text-right font-medium">
-                          R$ {getAssetValue(asset).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          {formatCurrency(getAssetValue(asset))}
                         </TableCell>
                         <TableCell className="text-base">
                           {(() => {
@@ -1639,7 +1639,7 @@ export default function AssetsPage() {
                     <TableRow>
                       <TableCell colSpan={4} className="text-right text-base">Total Acumulado</TableCell>
                       <TableCell className="text-base text-right">
-                        R$ {totalAssetsValue.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        {formatCurrency(totalAssetsValue)}
                       </TableCell>
                       <TableCell colSpan={3}></TableCell>
                     </TableRow>

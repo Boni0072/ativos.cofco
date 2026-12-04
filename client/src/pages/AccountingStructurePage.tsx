@@ -11,6 +11,7 @@ import { Trash2, Plus, Loader2, Download, Upload, ChevronDown, ChevronUp, Pencil
 import { toast } from "sonner";
 import * as XLSX from "xlsx";
 import { Badge } from "@/components/ui/badge";
+import CurrencySettingsTab from "@/pages/CurrencySettingsTab";
 
 interface AssetClass {
   id: string;
@@ -49,10 +50,11 @@ export default function AccountingStructurePage() {
     <div className="space-y-6">
       <h1 className="text-3xl font-bold text-slate-700">Estrutura Contábil</h1>
       <Tabs defaultValue="chart-of-accounts" className="w-full">
-        <TabsList className="grid w-full grid-cols-3">
+        <TabsList className="grid w-full grid-cols-2 md:grid-cols-4">
           <TabsTrigger value="chart-of-accounts">Plano de Contas</TabsTrigger>
           <TabsTrigger value="asset-classes">Classes do Imobilizado</TabsTrigger>
           <TabsTrigger value="cost-centers">Centros de Custo</TabsTrigger>
+          <TabsTrigger value="currencies">Moedas</TabsTrigger>
         </TabsList>
         
         <TabsContent value="chart-of-accounts">
@@ -63,6 +65,9 @@ export default function AccountingStructurePage() {
         </TabsContent>
         <TabsContent value="cost-centers">
           <CostCentersTab />
+        </TabsContent>
+        <TabsContent value="currencies">
+          <CurrencySettingsTab />
         </TabsContent>
       </Tabs>
     </div>
@@ -808,6 +813,7 @@ function CostCentersTab() {
         });
         toast.success("Centro de custo criado!");
       }
+
       cancelEdit();
     } catch (error) {
       toast.error(editingId ? "Erro ao atualizar centro de custo" : "Erro ao criar centro de custo");

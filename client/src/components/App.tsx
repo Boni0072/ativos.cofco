@@ -14,6 +14,7 @@ import UserPage from "../pages/UserPage";
 import NotificationsPage from "../pages/NotificationsPage";
 import NotFound from "../pages/NotFound";
 import { useAuth } from "../_core/hooks/useAuth";
+import { CurrencyProvider } from "../contexts/CurrencyContext";
 
 function App() {
   const { isAuthenticated, loading } = useAuth();
@@ -24,23 +25,25 @@ function App() {
 
   return (
     isAuthenticated ? (
-      <DashboardLayoutCustom>
-        <Switch>
-          <Route path="/login"><Redirect to="/dashboard" /></Route>
-          <Route path="/"><Redirect to="/dashboard" /></Route>
-          <Route path="/dashboard" component={Dashboard} />
-          <Route path="/notifications" component={NotificationsPage} />
-          <Route path="/assets" component={AssetsPage} />
-          <Route path="/asset-expenses" component={AssetExpensesPage} />
-          <Route path="/asset-movements" component={AssetMovementsPage} />
-          <Route path="/inventory" component={AssetInventoryPage} />
-          <Route path="/planta-baixa" component={PlantaBaixaPage} />
-          <Route path="/reports" component={ReportsPage} />
-          <Route path="/accounting" component={AccountingStructurePage} />
-          <Route path="/users" component={UserPage} />
-          <Route component={NotFound} />
-        </Switch>
-      </DashboardLayoutCustom>
+      <CurrencyProvider>
+        <DashboardLayoutCustom>
+          <Switch>
+            <Route path="/login"><Redirect to="/dashboard" /></Route>
+            <Route path="/"><Redirect to="/dashboard" /></Route>
+            <Route path="/dashboard" component={Dashboard} />
+            <Route path="/notifications" component={NotificationsPage} />
+            <Route path="/assets" component={AssetsPage} />
+            <Route path="/asset-expenses" component={AssetExpensesPage} />
+            <Route path="/asset-movements" component={AssetMovementsPage} />
+            <Route path="/inventory" component={AssetInventoryPage} />
+            <Route path="/planta-baixa" component={PlantaBaixaPage} />
+            <Route path="/reports" component={ReportsPage} />
+            <Route path="/accounting" component={AccountingStructurePage} />
+            <Route path="/users" component={UserPage} />
+            <Route component={NotFound} />
+          </Switch>
+        </DashboardLayoutCustom>
+      </CurrencyProvider>
     ) : (
       <Switch>
         <Route path="/login" component={Login} />

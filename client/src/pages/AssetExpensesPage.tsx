@@ -9,9 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Loader2, Package, Plus, Receipt } from "lucide-react";
 import { toast } from "sonner";
-
-const formatCurrency = (value: number) =>
-  new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(value);
+import { useCurrency } from "@/contexts/CurrencyContext";
 
 const toDate = (value: any): Date | null => {
   if (!value) return null;
@@ -20,6 +18,7 @@ const toDate = (value: any): Date | null => {
 };
 
 export default function AssetExpensesPage() {
+  const { formatCurrency } = useCurrency();
   const [assets, setAssets] = useState<any[]>([]);
   const [isLoadingAssets, setIsLoadingAssets] = useState(true);
   const [selectedAssetId, setSelectedAssetId] = useState("");

@@ -10,16 +10,11 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { toast } from "sonner";
 import { playSuccessSound } from "@/lib/utils";
+import { useCurrency } from "@/contexts/CurrencyContext";
 
 interface DashboardLayoutProps {
   children: React.ReactNode;
 }
-
-const formatCurrency = (value: number) =>
-  new Intl.NumberFormat("pt-BR", {
-    style: "currency",
-    currency: "BRL",
-  }).format(value);
 
 const sendEmailNotification = (to: string, subject: string, body: string) => {
   const mailtoLink = `mailto:${to}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
@@ -28,6 +23,7 @@ const sendEmailNotification = (to: string, subject: string, body: string) => {
 };
 
 export default function DashboardLayout({ children }: DashboardLayoutProps) {
+  const { formatCurrency } = useCurrency();
   const { user: authUser, logout, isAuthenticated } = useAuth();
   const [user, setUser] = useState<any>(authUser);
   const [location, setLocation] = useLocation();

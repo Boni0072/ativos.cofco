@@ -9,14 +9,10 @@ import { toast } from "sonner";
 import { useLocation } from 'wouter';
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription, DialogClose } from "@/components/ui/dialog";
-
-const formatCurrency = (value: number) =>
-  new Intl.NumberFormat("pt-BR", {
-    style: "currency",
-    currency: "BRL",
-  }).format(value);
+import { useCurrency } from "@/contexts/CurrencyContext";
 
 export default function NotificationsPage() {
+  const { formatCurrency } = useCurrency();
   const { user } = useAuth();
   const [, setLocation] = useLocation();
 

@@ -26,6 +26,7 @@ import {
   PaginationPrevious,
 } from "@/components/ui/pagination";
 import { deleteDoc } from "firebase/firestore";
+import { useCurrency } from "@/contexts/CurrencyContext";
 
 interface InventoryResult {
   assetId: string;
@@ -268,6 +269,7 @@ function NewAssetFromInventoryDialog({
 }
 
 export default function AssetInventoryPage() {
+  const { formatCurrency } = useCurrency();
   const { user: authUser } = useAuth();
   const [user, setUser] = useState<any>(authUser);
   const [, setLocation] = useLocation();
@@ -1083,7 +1085,7 @@ export default function AssetInventoryPage() {
           asset.name || "-",
           asset.status?.replace('_', ' ') || "-",
           project?.name || "N/A",
-          asset.value ? Number(asset.value).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }) : "-"
+          asset.value ? formatCurrency(Number(asset.value)) : "-"
         ];
       });
 
