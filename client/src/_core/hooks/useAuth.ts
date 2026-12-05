@@ -14,7 +14,13 @@ export function useAuth() {
     // Escuta alterações na autenticação do Firebase (Login/Logout)
     const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
       if (!mounted.current) return;
-      console.log("Auth State Changed:", firebaseUser ? "Logged In" : "Logged Out");
+      const storedUser = firebaseUser ? null : localStorage.getItem("obras_user");
+      console.log(
+        "Firebase Auth State Changed:",
+        firebaseUser
+          ? "Logged In"
+          : `Logged Out; local session ${storedUser ? "present" : "absent"}`
+      );
       if (firebaseUser) {
         // Usuário logado via Firebase
         setUser({
@@ -26,7 +32,6 @@ export function useAuth() {
         });
       } else {
         // Fallback: Verifica se há um usuário salvo no localStorage (Login manual)
-        const storedUser = localStorage.getItem("obras_user");
         if (storedUser) {
           try {
             const parsedUser = JSON.parse(storedUser);

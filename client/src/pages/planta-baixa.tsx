@@ -23,6 +23,10 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { LocateFixed, Loader2, MapPin, Route } from "lucide-react";
 import { toast } from "sonner";
+import {
+  loadGoogleMapsMapsLibrary,
+  loadGoogleMapsRoutesLibrary,
+} from "@/lib/googleMaps";
 
 interface Asset {
   id: string;
@@ -53,7 +57,8 @@ interface GoogleMapArea {
   path: google.maps.LatLngLiteral[];
 }
 
-type LocationFilter = "all" | "positioned" | "gps" | "unpositioned" | "without-inventory";
+type LocationFilter =
+  | "all" | "positioned" | "gps" | "unpositioned" | "without-inventory";
 
 type RouteComputeRequest = {
   origin: google.maps.LatLngLiteral;
@@ -87,7 +92,6 @@ const isGoogleMapPoint = (
 declare global {
   interface Window {
     google?: typeof google;
-    gm_authFailure?: () => void;
   }
 }
 
@@ -146,6 +150,7 @@ export default function PlantaBaixaPage() {
     authUser?.role === "admin" || authUser?.role === "diretoria";
   const pageParams = new URLSearchParams(window.location.search);
   const inventoryScheduleId = pageParams.get("inventorySchedule");
+  const inventoryAssetIdsParam = pageParams.get("assetIds");
   const isEmbedMode = pageParams.get("embed") === "inventory-map";
   const imageRef = useRef<HTMLImageElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -175,14 +180,14 @@ export default function PlantaBaixaPage() {
   const [saving, setSaving] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const googleMapRef = useRef<HTMLDivElement>(null);
-  const mapRef = useRef<any>(null);
-  const gpsMarkersRef = useRef<any[]>([]);
+  const mapRef = useRef<google.maps.Map | null>(null);
+  const gpsMarkersRef = useRef<google.maps.Marker[]>([]);
   const userLocationWatchIdRef = useRef<number | null>(null);
   const userLocationMarkerRef = useRef<google.maps.Marker | null>(null);
   const userLocationAccuracyCircleRef = useRef<google.maps.Circle | null>(null);
   const routePolylinesRef = useRef<google.maps.Polyline[]>([]);
   const hasCenteredOnUserLocationRef = useRef(false);
-  const [googleMap, setGoogleMap] = useState<any>(null);
+  const [googleMap, setGoogleMap] = useState<google.maps.Map | null>(null);
   const [googleMapError, setGoogleMapError] = useState<string | null>(null);
   const [isGoogleMapLoading, setIsGoogleMapLoading] = useState(false);
   const [isTrackingUserLocation, setIsTrackingUserLocation] = useState(false);
@@ -225,10 +230,8 @@ export default function PlantaBaixaPage() {
 
   const [planImageUrl, setPlanImageUrl] = useState(() => {
     try {
-      return (
-        localStorage.getItem("planta_baixa_plan_image") ||
-        DEFAULT_PLAN
-      );
+      return localStorage.getItem("planta_baixa_plan_image") ||
+        DEFAULT_PLAN;
     } catch {
       return DEFAULT_PLAN;
     }
@@ -279,8 +282,10 @@ export default function PlantaBaixaPage() {
       if (String(location.latitude).trim() === "" || String(location.longitude).trim() === "") return false;
       const latitude = Number(location.latitude);
       const longitude = Number(location.longitude);
-      return Number.isFinite(latitude) && Number.isFinite(longitude) &&
-        latitude >= -90 && latitude <= 90 && longitude >= -180 && longitude <= 180;
+      return (
+        Number.isFinite(latitude) && Number.isFinite(longitude) &&
+        latitude >= -90 && latitude <= 90 && longitude >= -180 && longitude <= 180
+      );
     }) as GPSLocation[];
     const captureTime = (location: GPSLocation) => {
       return getCaptureDate(location)?.getTime() ?? 0;
@@ -336,7 +341,9 @@ export default function PlantaBaixaPage() {
       if (asset.planX == null || asset.planY == null) return false;
       const x = Number(asset.planX);
       const y = Number(asset.planY);
-      return Number.isFinite(x) && Number.isFinite(y) && x >= 0 && x <= 100 && y >= 0 && y <= 100;
+      return (
+          Number.isFinite(x) && Number.isFinite(y) && x >= 0 && x <= 100 && y >= 0 && y <= 100
+        );
     }),
     [assets]
   );
@@ -378,9 +385,10 @@ export default function PlantaBaixaPage() {
   const filteredAssets = useMemo(
     () => assets.filter((asset) => {
       const name = String(asset.name || asset.nome || "");
-      return matchesLocationFilter(asset) && matchesInventorySchedule(asset) && name
+      return (
+          matchesLocationFilter(asset) && matchesInventorySchedule(asset) && name
         .toLocaleLowerCase("pt-BR")
-        .includes(search.trim().toLocaleLowerCase("pt-BR"));
+        .includes(search.trim().toLocaleLowerCase("pt-BR")));
     }),
     [assets, matchesLocationFilter, matchesInventorySchedule, search]
   );
@@ -448,13 +456,43 @@ export default function PlantaBaixaPage() {
       return;
     }
 
-    let isActive = true;
     setInventoryAssetIds(null);
+    if (isEmbedMode && inventoryAssetIdsParam !== null) {
+      try {
+        const parsedAssetIds: unknown = JSON.parse(inventoryAssetIdsParam);
+        if (!Array.isArray(parsedAssetIds)) {
+          throw new Error("A seleção recebida para o mapa não é uma lista.");
+        }
+        const assetIds = parsedAssetIds.filter(
+          (assetId): assetId is string => typeof assetId === "string"
+        );
+        if (assetIds.length !== parsedAssetIds.length) {
+          throw new Error(
+            "A seleção recebida para o mapa contém IDs inválidos."
+          );
+        }
+        setInventoryAssetIds(new Set(assetIds));
+      } catch (error) {
+        console.error(
+          "Erro ao interpretar os ativos selecionados para o mapa:",
+          error
+        );
+        setInventoryAssetIds(new Set());
+        toast.error(
+          "Não foi possível interpretar a seleção de ativos para o mapa."
+        );
+      }
+      return;
+    }
+
+    let isActive = true;
     const loadInventoryAssets = async () => {
       try {
         const scheduleSnapshot = await getDoc(doc(db, "inventory_schedules", inventoryScheduleId));
         if (!scheduleSnapshot.exists()) {
-          throw new Error(`Inventário ${inventoryScheduleId} não encontrado.`);
+          throw new Error(
+            `Inventário ${inventoryScheduleId} não encontrado em ${db.app.options.projectId}/inventory_schedules.`
+          );
         }
         const assetIds = scheduleSnapshot.data().assetIds;
         if (!Array.isArray(assetIds)) {
@@ -474,7 +512,7 @@ export default function PlantaBaixaPage() {
     return () => {
       isActive = false;
     };
-  }, [inventoryScheduleId]);
+  }, [inventoryScheduleId, inventoryAssetIdsParam, isEmbedMode]);
 
   useEffect(() => {
     const schedulesQuery = query(
@@ -892,9 +930,27 @@ export default function PlantaBaixaPage() {
     }));
   };
 
-  // Inicializar Google Maps sem tentar carregar a API com chave vazia.
+  const disposeGoogleMap = useCallback(() => {
+    gpsMarkersRef.current.forEach(marker => marker.setMap(null));
+    gpsMarkersRef.current = [];
+    userLocationMarkerRef.current?.setMap(null);
+    userLocationAccuracyCircleRef.current?.setMap(null);
+    routePolylinesRef.current.forEach(polyline => polyline.setMap(null));
+    routePolylinesRef.current = [];
+    selectionPolygonRef.current?.setMap(null);
+    selectionPolygonRef.current = null;
+    if (mapRef.current && window.google?.maps) {
+      window.google.maps.event.clearInstanceListeners(mapRef.current);
+    }
+    mapRef.current = null;
+    userLocationMarkerRef.current = null;
+    userLocationAccuracyCircleRef.current = null;
+    hasCenteredOnUserLocationRef.current = false;
+  }, []);
+
   useEffect(() => {
     if (mapMode !== "google") {
+      disposeGoogleMap();
       setGoogleMapError(null);
       setIsGoogleMapLoading(false);
       setGoogleMap(null);
@@ -903,181 +959,56 @@ export default function PlantaBaixaPage() {
 
     setGoogleMapError(null);
     setIsGoogleMapLoading(true);
-    setGoogleMap(null);
-
-    const apiKey = import.meta.env.VITE_FRONTEND_FORGE_API_KEY?.trim();
-
-    if (!apiKey) {
-      const message =
-        "Google Maps não configurado: defina VITE_FRONTEND_FORGE_API_KEY ou FRONTEND_FORGE_API_KEY no Vercel (produção) ou VITE_FRONTEND_FORGE_API_KEY no .env (local) e faça um novo deploy.";
-      setGoogleMapError(message);
-      setIsGoogleMapLoading(false);
-      toast.error(message);
-      return;
-    }
 
     let cancelled = false;
-    let timeoutId: number | undefined;
-    let activeScript: HTMLScriptElement | null = null;
-    const scriptUrl = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(apiKey)}&v=weekly&loading=async&libraries=maps`;
-    const clearLoadTimeout = () => {
-      if (timeoutId !== undefined) {
-        window.clearTimeout(timeoutId);
-        timeoutId = undefined;
-      }
-    };
-    const handleMapInitializationError = (error: unknown) => {
-      if (cancelled) return;
-      console.error("Erro ao inicializar a biblioteca do Google Maps:", error);
-      if (activeScript) activeScript.dataset.googleMapsFailed = "true";
-      const message =
-        "Não foi possível inicializar a biblioteca de mapas. Tente novamente.";
-      setGoogleMapError(message);
-      setIsGoogleMapLoading(false);
-      toast.error(message);
-    };
-    const initializeLoadedMap = async () => {
-      clearLoadTimeout();
-      const mapsApi = window.google?.maps;
-      if (!mapsApi) {
-        handleMapInitializationError(
-          new Error("A API do Google Maps não está disponível.")
-        );
-        return;
-      }
-
+    const initializeGoogleMap = async () => {
       try {
-        let MapConstructor =
-          typeof mapsApi.Map === "function" ? mapsApi.Map : undefined;
-        if (!MapConstructor && mapsApi.importLibrary) {
-          const mapsLibrary = await mapsApi.importLibrary("maps");
-          if ("Map" in mapsLibrary && typeof mapsLibrary.Map === "function") {
-            MapConstructor = mapsLibrary.Map;
-          }
-        }
+        const { Map: MapConstructor } = await loadGoogleMapsMapsLibrary();
         if (cancelled) return;
-        if (!MapConstructor) {
-          throw new Error("A biblioteca maps não forneceu o construtor Map.");
+
+        const container = googleMapRef.current;
+        if (!container) {
+          throw new Error("O elemento HTML do mapa não está disponível.");
         }
-        initGoogleMap(MapConstructor);
+
+        if (mapRef.current?.getDiv() === container) {
+          setGoogleMap(mapRef.current);
+          setIsGoogleMapLoading(false);
+          return;
+        }
+
+        if (mapRef.current) disposeGoogleMap();
+        initGoogleMap(MapConstructor, container);
       } catch (error) {
-        handleMapInitializationError(error);
+        if (cancelled) return;
+        console.error("Erro ao inicializar a biblioteca do Google Maps:", error);
+        const detail = error instanceof Error ? ` ${error.message}` : "";
+        const message = `Não foi possível inicializar o Google Maps.${detail}`;
+        setGoogleMapError(message);
+        setIsGoogleMapLoading(false);
+        toast.error(message);
       }
     };
-    const previousAuthFailure = window.gm_authFailure;
-    const handleAuthFailure = () => {
-      if (cancelled) return;
-      previousAuthFailure?.();
-      const message =
-        "O Google Maps recusou a chave. Verifique o faturamento, a Maps JavaScript API e as restrições de domínio da chave.";
-      setGoogleMapError(message);
-      setIsGoogleMapLoading(false);
-      toast.error(message);
-    };
-    window.gm_authFailure = handleAuthFailure;
 
-    const handleScriptLoad = () => void initializeLoadedMap();
-
-    const handleScriptError = () => {
-      clearLoadTimeout();
-      if (cancelled) return;
-      if (activeScript) activeScript.dataset.googleMapsFailed = "true";
-      const message =
-        "Não foi possível carregar a API do Google Maps. Verifique a conexão e as restrições da chave.";
-      setGoogleMapError(message);
-      setIsGoogleMapLoading(false);
-      toast.error(message);
-    };
-
-    // O carregamento assíncrono exige importar a biblioteca antes de usar Map.
-    if (
-      typeof window.google?.maps?.Map === "function" ||
-      typeof window.google?.maps?.importLibrary === "function"
-    ) {
-      handleScriptLoad();
-      return () => {
-        cancelled = true;
-        clearLoadTimeout();
-        if (window.gm_authFailure === handleAuthFailure) {
-          window.gm_authFailure = previousAuthFailure;
-        }
-      };
-    }
-
-    // Evita carregar o mesmo script mais de uma vez.
-    let existingScript = document.querySelector<HTMLScriptElement>(
-      'script[data-google-maps-loader="true"]'
-    );
-    if (
-      existingScript &&
-      (existingScript.src !== scriptUrl ||
-        existingScript.dataset.googleMapsFailed === "true")
-    ) {
-      existingScript.remove();
-      existingScript = null;
-    }
-
-    if (existingScript) {
-      activeScript = existingScript;
-      if (existingScript.dataset.googleMapsLoaded === "true") {
-        handleScriptLoad();
-      } else {
-        existingScript.addEventListener("load", handleScriptLoad, { once: true });
-        existingScript.addEventListener("error", handleScriptError, { once: true });
-        timeoutId = window.setTimeout(handleScriptError, 15000);
-      }
-      return () => {
-        cancelled = true;
-        clearLoadTimeout();
-        existingScript.removeEventListener("load", handleScriptLoad);
-        existingScript.removeEventListener("error", handleScriptError);
-        if (window.gm_authFailure === handleAuthFailure) {
-          window.gm_authFailure = previousAuthFailure;
-        }
-      };
-    }
-
-    const script = document.createElement("script");
-    activeScript = script;
-    script.dataset.googleMapsLoader = "true";
-    script.src = scriptUrl;
-    script.async = true;
-    const handleScriptLoaded = () => {
-      script.dataset.googleMapsLoaded = "true";
-      handleScriptLoad();
-    };
-    script.addEventListener("load", handleScriptLoaded, { once: true });
-    script.addEventListener("error", handleScriptError, { once: true });
-
-    timeoutId = window.setTimeout(handleScriptError, 15000);
-    document.head.appendChild(script);
-
+    void initializeGoogleMap();
     return () => {
-    cancelled = true;
-      clearLoadTimeout();
-      script.removeEventListener("load", handleScriptLoaded);
-      script.removeEventListener("error", handleScriptError);
-      if (window.gm_authFailure === handleAuthFailure) {
-        window.gm_authFailure = previousAuthFailure;
-      }
-      // Mantém o script global carregado; o Google Maps não deve ser
-      // removido do document.head durante a troca de modo do componente.
+      cancelled = true;
     };
-  }, [mapMode]);
+  }, [mapMode, disposeGoogleMap]);
 
-  const initGoogleMap = (MapConstructor: typeof google.maps.Map) => {
-    if (!googleMapRef.current) {
-      const message =
-        "O Google Maps não inicializou corretamente. Recarregue a página e tente novamente.";
-      setGoogleMapError(message);
+  const initGoogleMap = (
+    MapConstructor: typeof google.maps.Map,
+    container: HTMLDivElement
+  ) => {
+    if (mapRef.current?.getDiv() === container) {
+      setGoogleMap(mapRef.current);
       setIsGoogleMapLoading(false);
-      toast.error(message);
       return;
     }
 
     const center = { lat: -23.5505, lng: -46.6333 };
 
-    const map = new MapConstructor(googleMapRef.current, {
+    const map = new MapConstructor(container, {
       center,
       zoom: 16,
       mapTypeControl: true,
@@ -1427,7 +1358,7 @@ export default function PlantaBaixaPage() {
   };
 
   const handleCreateRoute = async () => {
-    if (!googleMap || !currentUserLocation || !window.google?.maps?.importLibrary) {
+    if (!googleMap || !currentUserLocation) {
       toast.error("Ative sua localização em tempo real antes de criar a rota.");
       return;
     }
@@ -1442,7 +1373,8 @@ export default function PlantaBaixaPage() {
 
     setIsCreatingRoute(true);
     try {
-      const routesLibrary = await window.google.maps.importLibrary("routes") as RouteComputeLibrary;
+      const routesLibrary =
+        (await loadGoogleMapsRoutesLibrary()) as RouteComputeLibrary;
       const routeApi = routesLibrary.Route;
       if (!routeApi || typeof routeApi.computeRoutes !== "function") {
         throw new Error("A API atual de rotas do Google Maps não está disponível.");
@@ -1505,11 +1437,10 @@ export default function PlantaBaixaPage() {
   useEffect(() => () => {
     if (userLocationWatchIdRef.current !== null && navigator.geolocation) {
       navigator.geolocation.clearWatch(userLocationWatchIdRef.current);
+      userLocationWatchIdRef.current = null;
     }
-    userLocationMarkerRef.current?.setMap(null);
-    userLocationAccuracyCircleRef.current?.setMap(null);
-    routePolylinesRef.current.forEach(polyline => polyline.setMap(null));
-  }, []);
+    disposeGoogleMap();
+  }, [disposeGoogleMap]);
 
   // Aplicar bounds selecionados
   const handleApplyBounds = () => {
@@ -1866,10 +1797,10 @@ export default function PlantaBaixaPage() {
               aria-pressed={locationFilter === filter}
               onClick={() => setLocationFilter(filter)}
               className={`rounded-lg border p-3 text-left transition hover:border-slate-400 hover:shadow-sm ${
-                locationFilter === filter
-                  ? "border-blue-500 bg-blue-50 ring-2 ring-blue-100"
-                  : "bg-white"
-              }`}
+                  locationFilter === filter
+                    ? "border-blue-500 bg-blue-50 ring-2 ring-blue-100"
+                    : "bg-white"
+                }`}
             >
               <p className="text-xs text-slate-500">{label}</p>
               <p className={`text-xl font-bold ${countClassName}`}>{count}</p>
@@ -1911,7 +1842,8 @@ export default function PlantaBaixaPage() {
                 </p>
                 {isEmbedMode && currentUserLocation && (
                   <p className="mt-1 text-xs text-blue-700">
-                    Minha localização: {currentUserLocation.lat.toFixed(6)}, {currentUserLocation.lng.toFixed(6)}
+                    Minha localização: {currentUserLocation.lat.toFixed(6)}, {" "}
+                    {currentUserLocation.lng.toFixed(6)}
                     {currentUserLocationAccuracy !== null && ` (±${Math.round(currentUserLocationAccuracy)} m)`}
                     {isTrackingUserLocation ? " · Atualizando em tempo real" : ""}
                   </p>
@@ -1937,8 +1869,11 @@ export default function PlantaBaixaPage() {
                     disabled={!googleMap || !currentUserLocation || gpsAssetsForMap.length === 0 || isCreatingRoute}
                   >
                     {isCreatingRoute
-                      ? <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                      : <Route className="mr-2 h-4 w-4" />}
+                      ? (
+                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    ) : (
+                      <Route className="mr-2 h-4 w-4" />
+                    )}
                     {isCreatingRoute ? "Gerando rota..." : "Criar rota"}
                   </Button>
                 </div>
@@ -2205,10 +2140,10 @@ export default function PlantaBaixaPage() {
                         handleSelectAsset(asset);
                       }}
                       className={`absolute z-10 flex h-8 w-8 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-white text-xs font-bold text-white shadow-lg ${
-                        selectedId === asset.id
-                          ? "bg-blue-700 ring-4 ring-blue-300"
-                          : "bg-emerald-600 hover:bg-emerald-700"
-                      }`}
+                            selectedId === asset.id
+                              ? "bg-blue-700 ring-4 ring-blue-300"
+                              : "bg-emerald-600 hover:bg-emerald-700"
+                          }`}
                       style={{
                         left: `${x}%`,
                         top: `${y}%`,
@@ -2281,10 +2216,10 @@ export default function PlantaBaixaPage() {
                         handleSelectAsset(asset)
                       }
                       className={`w-full rounded-lg border p-3 text-left transition ${
-                        selectedId === asset.id
-                          ? "border-blue-500 bg-blue-50"
-                          : "border-slate-200 hover:bg-slate-50"
-                      }`}
+                          selectedId === asset.id
+                            ? "border-blue-500 bg-blue-50"
+                            : "border-slate-200 hover:bg-slate-50"
+                        }`}
                     >
                       <p className="text-sm font-medium text-slate-800">
                         {getAssetName(asset)}
@@ -2298,7 +2233,8 @@ export default function PlantaBaixaPage() {
                       </p>
                       {gpsLocation && (
                         <p className="mt-1 text-xs text-blue-700">
-                          GPS: {Number(gpsLocation.latitude).toFixed(6)}, {Number(gpsLocation.longitude).toFixed(6)}
+                          GPS: {Number(gpsLocation.latitude).toFixed(6)},{" "}
+                            {Number(gpsLocation.longitude).toFixed(6)}
                         </p>
                       )}
                     </button>
@@ -2331,7 +2267,8 @@ export default function PlantaBaixaPage() {
 
                     {selectedGpsLocation && (
                       <p className="mt-1 text-xs text-blue-700">
-                        GPS: {Number(selectedGpsLocation.latitude).toFixed(6)}, {Number(selectedGpsLocation.longitude).toFixed(6)}
+                        GPS: {Number(selectedGpsLocation.latitude).toFixed(6)},{" "}
+                        {Number(selectedGpsLocation.longitude).toFixed(6)}
                         {selectedGpsLocation.accuracy !== undefined && ` (precisão ±${Math.round(Number(selectedGpsLocation.accuracy))} m)`}
                       </p>
                     )}

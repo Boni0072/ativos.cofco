@@ -356,8 +356,8 @@ export default function AssetInventoryPage() {
     const q = query(collection(db, "inventory_schedules"), limit(50));
     const unsubscribe = onSnapshot(q, (snapshot) => {
       const data = snapshot.docs.map(doc => ({
+        ...doc.data(),
         id: doc.id,
-        ...doc.data()
       })) as InventorySchedule[];
       setSchedules(data);
     });
@@ -2549,7 +2549,7 @@ export default function AssetInventoryPage() {
               {performingSchedule && (
                 <iframe
                   title="Mapa GPS dos ativos selecionados"
-                  src={`/planta-baixa?inventorySchedule=${encodeURIComponent(performingSchedule.id)}&embed=inventory-map`}
+                  src={`/planta-baixa?inventorySchedule=${encodeURIComponent(performingSchedule.id)}&embed=inventory-map&assetIds=${encodeURIComponent(JSON.stringify(performingSchedule.assetIds))}`}
                   allow="geolocation"
                   className="min-h-0 w-full flex-1 rounded-md border"
                 />

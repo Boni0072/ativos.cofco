@@ -77,36 +77,13 @@
 /// <reference types="@types/google.maps" />
 
 import { useEffect, useRef } from "react";
-import { usePersistFn } from "@/hooks/usePersistFn";
 import { cn } from "@/lib/utils";
+import { loadGoogleMapsMapsLibrary } from "@/lib/googleMaps";
 
 declare global {
   interface Window {
     google?: typeof google;
   }
-}
-
-const API_KEY = import.meta.env.VITE_FRONTEND_FORGE_API_KEY;
-const FORGE_BASE_URL =
-  import.meta.env.VITE_FRONTEND_FORGE_API_URL ||
-  "https://forge.butterfly-effect.dev";
-const MAPS_PROXY_URL = `${FORGE_BASE_URL}/v1/maps/proxy`;
-
-function loadMapScript() {
-  return new Promise(resolve => {
-    const script = document.createElement("script");
-    script.src = `${MAPS_PROXY_URL}/maps/api/js?key=${API_KEY}&v=weekly&libraries=marker,places,geocoding,geometry`;
-    script.async = true;
-    script.crossOrigin = "anonymous";
-    script.onload = () => {
-      resolve(null);
-      script.remove(); // Clean up immediately
-    };
-    script.onerror = () => {
-      console.error("Failed to load Google Maps script");
-    };
-    document.head.appendChild(script);
-  });
 }
 
 interface MapViewProps {
@@ -124,30 +101,48 @@ export function MapView({
 }: MapViewProps) {
   const mapContainer = useRef<HTMLDivElement>(null);
   const map = useRef<google.maps.Map | null>(null);
-
-  const init = usePersistFn(async () => {
-    await loadMapScript();
-    if (!mapContainer.current) {
-      console.error("Map container not found");
-      return;
-    }
-    map.current = new window.google.maps.Map(mapContainer.current, {
-      zoom: initialZoom,
-      center: initialCenter,
-      mapTypeControl: true,
-      fullscreenControl: true,
-      zoomControl: true,
-      streetViewControl: true,
-      mapId: "DEMO_MAP_ID",
-    });
-    if (onMapReady) {
-      onMapReady(map.current);
-    }
-  });
+  const options = useRef({ initialCenter, initialZoom, onMapReady });
+  options.current = { initialCenter, initialZoom, onMapReady };
 
   useEffect(() => {
-    init();
-  }, [init]);
+    let cancelled = false;
+    let initializedMap: google.maps.Map | null = null;
+
+    void loadGoogleMapsMapsLibrary()
+      .then(({ Map }) => {
+        const container = mapContainer.current;
+        if (cancelled) return;
+        if (!container) {
+          throw new Error("O elemento HTML do mapa não está disponível.");
+        }
+
+        const currentOptions = options.current;
+        initializedMap = new Map(container, {
+          zoom: currentOptions.initialZoom,
+          center: currentOptions.initialCenter,
+          mapTypeControl: true,
+          fullscreenControl: true,
+          zoomControl: true,
+          streetViewControl: true,
+          mapId: "DEMO_MAP_ID",
+        });
+        map.current = initializedMap;
+        currentOptions.onMapReady?.(initializedMap);
+      })
+      .catch(error => {
+        if (!cancelled) {
+          console.error("Erro ao inicializar o mapa:", error);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      if (initializedMap) {
+        window.google?.maps.event.clearInstanceListeners(initializedMap);
+        if (map.current === initializedMap) map.current = null;
+      }
+    };
+  }, []);
 
   return (
     <div ref={mapContainer} className={cn("w-full h-[500px]", className)} />
