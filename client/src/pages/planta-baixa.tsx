@@ -919,7 +919,7 @@ export default function PlantaBaixaPage() {
     let cancelled = false;
     let timeoutId: number | undefined;
     let activeScript: HTMLScriptElement | null = null;
-    const scriptUrl = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(apiKey)}&v=weekly&loading=async`;
+    const scriptUrl = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(apiKey)}&v=weekly&loading=async&libraries=maps`;
     const clearLoadTimeout = () => {
       if (timeoutId !== undefined) {
         window.clearTimeout(timeoutId);
@@ -990,7 +990,10 @@ export default function PlantaBaixaPage() {
     };
 
     // O carregamento assíncrono exige importar a biblioteca antes de usar Map.
-    if (window.google?.maps) {
+    if (
+      typeof window.google?.maps?.Map === "function" ||
+      typeof window.google?.maps?.importLibrary === "function"
+    ) {
       handleScriptLoad();
       return () => {
         cancelled = true;
