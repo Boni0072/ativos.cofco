@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Loader2, Search, Download, QrCode, ClipboardList, Calendar as CalendarIcon, Users, CheckCircle2, AlertCircle, PlayCircle, Check, XCircle, ChevronDown, ChevronUp, Camera, X, Plus, Trash2 } from "lucide-react";
+import { Loader2, Search, Download, QrCode, ClipboardList, Calendar as CalendarIcon, Users, CheckCircle2, AlertCircle, PlayCircle, Check, XCircle, ChevronDown, ChevronUp, Camera, X, Plus, Trash2, MapPin } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter, DialogDescription } from "@/components/ui/dialog";
@@ -18,6 +18,7 @@ import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
 import * as XLSX from "xlsx";
 import { useLocation } from "wouter";
+import { convertImageToBase64 } from "@/lib/image";
 import {
   Pagination,
   PaginationContent,
@@ -34,6 +35,8 @@ interface InventoryResult {
   verified: boolean;
   observations?: string;
   location?: InventoryLocation;
+  physicalStatus?: string;
+  photoHistoryIds?: string[];
 }
 
 interface InventoryLocation {
@@ -48,7 +51,19 @@ interface InventoryExecutionData {
   costCenter: string;
   observations: string;
   location?: InventoryLocation;
+  photo?: string;
+  photo2?: string;
+  physicalStatus?: string;
+  photoHistoryIds?: string[];
 }
+
+const PHYSICAL_STATUS_OPTIONS = [
+  "Excelente (0% a 20% de desgaste): Praticamente novo.",
+  "Bom (21% a 40% de desgaste): Uso leve e bem conservado.",
+  "Regular (41% a 60% de desgaste): Sinais claros de uso médio.",
+  "Ruim (61% a 80% de desgaste): Desgaste severo ou mau funcionamento.",
+  "Péssimo (81% a 100% de desgaste): Sucata ou fim de vida útil.",
+];
 
 interface InventorySchedule {
   id: string;
@@ -293,10 +308,21 @@ export default function AssetInventoryPage() {
   const [selectedAssetIds, setSelectedAssetIds] = useState<string[]>([]);
   const [isScheduleOpen, setIsScheduleOpen] = useState(false);
   const [performingSchedule, setPerformingSchedule] = useState<InventorySchedule | null>(null);
+  const [isGpsMapOpen, setIsGpsMapOpen] = useState(false);
   const [reviewingSchedule, setReviewingSchedule] = useState<InventorySchedule | null>(null);
   const [executionData, setExecutionData] = useState<Record<string, InventoryExecutionData>>({});
   const [executionStatusFilter, setExecutionStatusFilter] = useState<"all" | "done" | "missing">("all");
   const [pendingLocationCaptures, setPendingLocationCaptures] = useState(0);
+  const [pendingPhotoCaptures, setPendingPhotoCaptures] = useState(0);
+  const [inspectingAsset, setInspectingAsset] = useState<any>(null);
+  const [inspectionCurrentPhoto, setInspectionCurrentPhoto] = useState("");
+  const [inspectionPhoto, setInspectionPhoto] = useState("");
+  const [inspectionCurrentPhoto2, setInspectionCurrentPhoto2] = useState("");
+  const [inspectionPhoto2, setInspectionPhoto2] = useState("");
+  const [inspectionPhysicalStatus, setInspectionPhysicalStatus] = useState("");
+  const [inspectionCostCenter, setInspectionCostCenter] = useState("");
+  const [isSavingInspection, setIsSavingInspection] = useState(false);
+  const inspectionAssetIdRef = useRef<string | null>(null);
   const [isNewAssetDialogOpen, setIsNewAssetDialogOpen] = useState(false);
   const [newAssetInitialCode, setNewAssetInitialCode] = useState("");
   const [isInvoiceScanning, setIsInvoiceScanning] = useState(false);
@@ -415,6 +441,22 @@ export default function AssetInventoryPage() {
         const dateB = b.approvedAt ? getDate(b.approvedAt).getTime() : getDate(b.date).getTime();
         return dateB - dateA;
       })[0];
+  };
+
+  const getAssetGpsLocation = (asset: any) => {
+    const lastResult = getLastInventory(asset.id)?.results?.find(result => result.assetId === asset.id);
+    const candidates = [
+      executionData[asset.id]?.location,
+      asset.gpsLocation,
+      lastResult?.location,
+      asset.latitude != null && asset.longitude != null ? asset : null,
+    ];
+    return candidates.find(location => {
+      const latitude = Number(location?.latitude);
+      const longitude = Number(location?.longitude);
+      return Number.isFinite(latitude) && Number.isFinite(longitude) &&
+        latitude >= -90 && latitude <= 90 && longitude >= -180 && longitude <= 180;
+    }) || null;
   };
 
   const filteredAssets = assets?.filter(asset => {
@@ -558,17 +600,157 @@ export default function AssetInventoryPage() {
       .finally(() => setPendingLocationCaptures(count => Math.max(0, count - 1)));
   };
 
+  const openAssetInspection = (asset: any) => {
+    const currentData = executionData[asset.id];
+    const currentCostCenter = typeof asset.costCenter === 'object' && asset.costCenter
+      ? asset.costCenter.code
+      : asset.costCenter;
+    inspectionAssetIdRef.current = asset.id;
+    setInspectionCurrentPhoto(asset.photo || "");
+    setInspectionPhoto(currentData?.photo && currentData.photo !== asset.photo ? currentData.photo : "");
+    setInspectionCurrentPhoto2(asset.photo2 || "");
+    setInspectionPhoto2(currentData?.photo2 && currentData.photo2 !== asset.photo2 ? currentData.photo2 : "");
+    setInspectionPhysicalStatus(currentData?.physicalStatus || asset.physicalStatus || "");
+    setInspectionCostCenter(currentData?.costCenter || currentCostCenter || "");
+    setInspectingAsset(asset);
+  };
+
+  const closeAssetInspection = () => {
+    inspectionAssetIdRef.current = null;
+    setInspectingAsset(null);
+    setInspectionCurrentPhoto("");
+    setInspectionPhoto("");
+    setInspectionCurrentPhoto2("");
+    setInspectionPhoto2("");
+    setInspectionPhysicalStatus("");
+    setInspectionCostCenter("");
+  };
+
+  const handleInventoryPhotoChange = async (
+    slot: "primary" | "secondary",
+    event: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = event.target.files?.[0];
+    const assetId = inspectionAssetIdRef.current;
+    event.target.value = "";
+    if (!file || !assetId) return;
+    if (!file.type.startsWith("image/")) {
+      toast.error("Selecione um arquivo de imagem válido.");
+      return;
+    }
+    if (file.size > 15 * 1024 * 1024) {
+      toast.error("A imagem deve ter no máximo 15 MB.");
+      return;
+    }
+
+    setPendingPhotoCaptures(count => count + 1);
+    try {
+      const otherPhoto = slot === "primary"
+        ? inspectionPhoto2 || inspectionCurrentPhoto2
+        : inspectionPhoto || inspectionCurrentPhoto;
+      const photoLimit = Math.min(
+        slot === "primary" ? 450 * 1024 : 250 * 1024,
+        Math.max(100 * 1024, 800 * 1024 - otherPhoto.length)
+      );
+      const photo = await convertImageToBase64(file, photoLimit);
+      if (inspectionAssetIdRef.current === assetId) {
+        if (slot === "primary") setInspectionPhoto(photo);
+        else setInspectionPhoto2(photo);
+        toast.success(slot === "primary" ? "Foto principal adicionada à conferência." : "Segunda foto adicionada à conferência.");
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Erro ao processar a imagem.");
+    } finally {
+      setPendingPhotoCaptures(count => Math.max(0, count - 1));
+    }
+  };
+
+  const handleConfirmAssetInspection = async () => {
+    if (!inspectingAsset) return;
+    if (!inspectionPhysicalStatus) {
+      toast.error("Selecione o estado físico do ativo.");
+      return;
+    }
+    if (!performingSchedule) {
+      toast.error("Não foi possível identificar o inventário atual.");
+      return;
+    }
+
+    const asset = inspectingAsset;
+    const savedPhoto = inspectionPhoto || asset.photo || "";
+    const savedPhoto2 = inspectionPhoto2 || asset.photo2 || "";
+    const hasPhotoHistory = !!(savedPhoto || savedPhoto2);
+    const photoUpdates: Record<string, string> = {};
+    if (inspectionPhoto && inspectionPhoto !== asset.photo) photoUpdates.photo = inspectionPhoto;
+    if (inspectionPhoto2 && inspectionPhoto2 !== asset.photo2) photoUpdates.photo2 = inspectionPhoto2;
+    let photoHistoryId: string | undefined;
+
+    setIsSavingInspection(true);
+    try {
+      const batch = writeBatch(db);
+      if (Object.keys(photoUpdates).length > 0) {
+        batch.update(doc(db, "assets", asset.id), photoUpdates);
+      }
+      if (hasPhotoHistory) {
+        const photoHistoryRef = doc(collection(db, "inventory_schedules", performingSchedule.id, "photo_history"));
+        photoHistoryId = photoHistoryRef.id;
+        batch.set(photoHistoryRef, {
+          scheduleId: performingSchedule.id,
+          assetId: asset.id,
+          capturedAt: new Date().toISOString(),
+          capturedBy: currentUserId || "",
+          photo: savedPhoto,
+          photo2: savedPhoto2,
+        });
+      }
+      if (Object.keys(photoUpdates).length > 0 || hasPhotoHistory) {
+        await batch.commit();
+      }
+    } catch (error) {
+      console.error("Erro ao salvar fotos do ativo e histórico do inventário:", error);
+      toast.error("Não foi possível salvar as fotos do ativo. Tente novamente.");
+      return;
+    } finally {
+      setIsSavingInspection(false);
+    }
+
+    setExecutionData(prev => {
+      const currentData = prev[asset.id] || { verified: false, costCenter: "", observations: "" };
+      return {
+        ...prev,
+        [asset.id]: {
+          ...currentData,
+          verified: true,
+          physicalStatus: inspectionPhysicalStatus,
+          costCenter: inspectionCostCenter || currentData.costCenter,
+          ...(inspectionPhoto && inspectionPhoto !== asset.photo ? { photo: inspectionPhoto } : {}),
+          ...(inspectionPhoto2 && inspectionPhoto2 !== asset.photo2 ? { photo2: inspectionPhoto2 } : {}),
+          ...(photoHistoryId ? { photoHistoryIds: [...(currentData.photoHistoryIds || []), photoHistoryId] } : {}),
+        },
+      };
+    });
+    captureLocationForAsset(asset.id);
+    closeAssetInspection();
+    toast.success(`Ativo conferido: ${asset.tagNumber || asset.assetNumber}`);
+
+    const audio = new Audio("https://assets.mixkit.co/active_storage/sfx/2869/2869-preview.mp3");
+    const playPromise = audio.play();
+    if (playPromise !== undefined) {
+      playPromise.catch(() => {});
+    }
+  };
+
   const handleNewAssetCreated = (newAsset: any) => {
     // Add it to the current inventory execution
     const currentCC = typeof newAsset.costCenter === 'object' && newAsset.costCenter ? (newAsset.costCenter as any).code : newAsset.costCenter;
     setExecutionData(prev => ({
         ...prev,
-        [newAsset.id]: { verified: true, costCenter: currentCC || "", observations: "Criado e adicionado durante a contagem" }
+        [newAsset.id]: { verified: false, costCenter: currentCC || "", observations: "Criado e adicionado durante a contagem" }
     }));
 
     // Also add to the schedule's assetIds locally so it appears in the list
     setPerformingSchedule(prev => prev ? ({ ...prev, assetIds: [...prev.assetIds, newAsset.id] }) : null);
-    captureLocationForAsset(newAsset.id);
+    openAssetInspection(newAsset);
 
     toast.success(`Novo ativo "${newAsset.name}" criado e adicionado à contagem.`);
     setIsNewAssetDialogOpen(false);
@@ -785,18 +967,8 @@ export default function AssetInventoryPage() {
       if (executionData[scheduledAssetId]?.verified) {
          toast.info(`Ativo já conferido: ${code}`);
       } else {
-         setExecutionData(prev => ({
-            ...prev,
-            [scheduledAssetId]: { ...prev[scheduledAssetId], verified: true }
-         }));
-         captureLocationForAsset(scheduledAssetId);
-         toast.success(`Ativo conferido: ${code}`);
-         // Feedback sonoro simples
-         const audio = new Audio("https://assets.mixkit.co/active_storage/sfx/2869/2869-preview.mp3");
-         const playPromise = audio.play();
-         if (playPromise !== undefined) {
-           playPromise.catch(() => {});
-         }
+         const asset = assets.find(item => item.id === scheduledAssetId);
+         if (asset) openAssetInspection(asset);
       }
       setScanInput("");
       return;
@@ -810,18 +982,22 @@ export default function AssetInventoryPage() {
 
     if (existingAsset) {
         // Asset exists but wasn't part of the schedule. Add it to the current execution.
-        if (executionData[existingAsset.id]) {
+        if (executionData[existingAsset.id]?.verified) {
             toast.info(`Ativo já adicionado a esta contagem: ${code}`);
         } else {
             const currentCC = typeof existingAsset.costCenter === 'object' && existingAsset.costCenter ? (existingAsset.costCenter as any).code : existingAsset.costCenter;
             setExecutionData(prev => ({
                 ...prev,
-                [existingAsset.id]: { verified: true, costCenter: currentCC || "", observations: "Adicionado durante a contagem" }
+                [existingAsset.id]: { verified: false, costCenter: currentCC || "", observations: "Adicionado durante a contagem" }
             }));
             // Also add to the schedule's assetIds locally so it appears in the list
-            setPerformingSchedule(prev => prev ? ({ ...prev, assetIds: [...prev.assetIds, existingAsset.id] }) : null);
-            captureLocationForAsset(existingAsset.id);
-            toast.success(`Ativo existente adicionado à contagem: ${code}`);
+            setPerformingSchedule(prev => prev ? ({
+                ...prev,
+                assetIds: prev.assetIds.includes(existingAsset.id) ? prev.assetIds : [...prev.assetIds, existingAsset.id]
+            }) : null);
+        }
+        if (!executionData[existingAsset.id]?.verified) {
+            openAssetInspection(existingAsset);
         }
         setScanInput("");
         return;
@@ -931,8 +1107,8 @@ export default function AssetInventoryPage() {
   };
 
   const handleCompleteInventory = async (scheduleId: string) => {
-    if (pendingLocationCaptures > 0) {
-      toast.info("Aguarde a captura da localização antes de finalizar a conferência.");
+    if (pendingLocationCaptures > 0 || pendingPhotoCaptures > 0) {
+      toast.info("Aguarde a captura das fotos e da localização antes de finalizar a conferência.");
       return;
     }
 
@@ -942,12 +1118,31 @@ export default function AssetInventoryPage() {
       newCostCenter: data.costCenter,
       verified: data.verified,
       observations: data.observations,
-      ...(data.location ? { location: data.location } : {})
+      ...(data.location ? { location: data.location } : {}),
+      ...(data.physicalStatus ? { physicalStatus: data.physicalStatus } : {}),
+      ...(data.photoHistoryIds?.length ? { photoHistoryIds: data.photoHistoryIds } : {})
     }));
 
     const scheduleRef = doc(db, "inventory_schedules", scheduleId);
     const assetIds = performingSchedule?.id === scheduleId ? performingSchedule.assetIds : Object.keys(executionData);
-    await updateDoc(scheduleRef, { status: 'waiting_approval', assetIds, results, completedAt: new Date().toISOString() });
+    try {
+      await Promise.all(
+        Object.entries(executionData).flatMap(([assetId, data]) =>
+          data.verified && (data.photo || data.physicalStatus)
+            ? [updateDoc(doc(db, "assets", assetId), {
+                ...(data.photo ? { photo: data.photo } : {}),
+                ...(data.photo2 ? { photo2: data.photo2 } : {}),
+                ...(data.physicalStatus ? { physicalStatus: data.physicalStatus } : {}),
+              })]
+            : []
+        )
+      );
+      await updateDoc(scheduleRef, { status: 'waiting_approval', assetIds, results, completedAt: new Date().toISOString() });
+    } catch (error) {
+      console.error("Erro ao salvar fotos ou resultados do inventário:", error);
+      toast.error("Não foi possível salvar as fotos ou finalizar o inventário.");
+      return;
+    }
 
     setPerformingSchedule(null);
     toast.success("Contagem enviada para aprovação do solicitante!");
@@ -1060,7 +1255,6 @@ export default function AssetInventoryPage() {
       } catch (error) {
         console.warn("Logo não carregado:", error);
       }
-
       const pageWidth = doc.internal.pageSize.getWidth();
       const pageHeight = doc.internal.pageSize.getHeight();
 
@@ -1133,9 +1327,15 @@ export default function AssetInventoryPage() {
       } catch (error) {
         console.warn("Logo não carregado:", error);
       }
+      const photoHistorySnapshot = await getDocs(
+        collection(db, "inventory_schedules", schedule.id, "photo_history")
+      );
+      const photoHistoryById = new Map<string, any>();
+      photoHistorySnapshot.docs.forEach(photoDoc => photoHistoryById.set(photoDoc.id, photoDoc.data()));
 
       const pageWidth = doc.internal.pageSize.getWidth();
       const pageHeight = doc.internal.pageSize.getHeight();
+      const scheduleDate = (schedule.date as any)?.toDate ? (schedule.date as any).toDate() : new Date(schedule.date);
 
       const addHeaderAndWatermark = (data: any) => {
         // Watermark
@@ -1159,8 +1359,7 @@ export default function AssetInventoryPage() {
         
         doc.setFontSize(10);
         doc.setTextColor(80);
-        const dateObj = (schedule.date as any)?.toDate ? (schedule.date as any).toDate() : new Date(schedule.date);
-        doc.text(`Data do Inventário: ${dateObj.toLocaleDateString('pt-BR')}`, pageWidth - 14, 24, { align: 'right' });
+        doc.text(`Data do Inventário: ${scheduleDate.toLocaleDateString('pt-BR')}`, pageWidth - 14, 24, { align: 'right' });
         doc.text(`Aprovado Por: ${schedule.approvedBy || "-"}`, pageWidth - 14, 29, { align: 'right' });
         const approvedAtObj = (schedule.approvedAt as any)?.toDate ? (schedule.approvedAt as any).toDate() : (schedule.approvedAt ? new Date(schedule.approvedAt) : null);
         doc.text(`Data Aprovação: ${approvedAtObj ? approvedAtObj.toLocaleString('pt-BR') : "-"}`, pageWidth - 14, 34, { align: 'right' });
@@ -1248,7 +1447,67 @@ export default function AssetInventoryPage() {
       doc.text(formatDate(schedule.approvedAt), 105, finalY + 15, { align: 'center' }); // Responsável usa data de aprovação como conclusão
       doc.text(formatDate(schedule.approvedAt), 170, finalY + 15, { align: 'center' });
 
-      doc.save(`inventario_concluido_${dateObj.toISOString().split('T')[0]}.pdf`);
+      const photoEntries = schedule.results.flatMap(result => {
+        const historyIds = result.photoHistoryIds?.length ? result.photoHistoryIds : [result.assetId];
+        const asset = assets.find(a => a.id === result.assetId);
+        return historyIds.map(historyId => ({
+          asset,
+          history: photoHistoryById.get(historyId),
+        }));
+      }).filter(entry => entry.history?.photo || entry.history?.photo2);
+
+      if (photoEntries.length > 0) {
+        doc.addPage();
+        addHeaderAndWatermark({});
+        doc.setFontSize(14);
+        doc.setTextColor(40);
+        doc.text("Histórico fotográfico do inventário", 14, 46);
+        let photoY = 56;
+
+        photoEntries.forEach(entry => {
+          if (photoY + 72 > pageHeight - 14) {
+            doc.addPage();
+            addHeaderAndWatermark({});
+            photoY = 46;
+          }
+
+          doc.setFontSize(10);
+          doc.setTextColor(40);
+          doc.text(
+            `${entry.asset?.tagNumber || "-"} - ${entry.asset?.name || "Ativo removido"}`.slice(0, 100),
+            14,
+            photoY
+          );
+          if (entry.history.capturedAt) {
+            doc.setFontSize(8);
+            doc.text(
+              `Capturada em: ${new Date(entry.history.capturedAt).toLocaleString("pt-BR")}`,
+              14,
+              photoY + 4
+            );
+          }
+          const photos = [
+            { data: entry.history.photo, label: "Foto principal" },
+            { data: entry.history.photo2, label: "Segunda foto" },
+          ].filter(photo => photo.data);
+
+          photos.forEach((photo, index) => {
+            const imageProperties = doc.getImageProperties(photo.data);
+            const maxWidth = 82;
+            const maxHeight = 48;
+            const scale = Math.min(maxWidth / imageProperties.width, maxHeight / imageProperties.height);
+            const imageWidth = imageProperties.width * scale;
+            const imageHeight = imageProperties.height * scale;
+            const x = 14 + index * 92 + (maxWidth - imageWidth) / 2;
+            doc.addImage(photo.data, "JPEG", x, photoY + 8, imageWidth, imageHeight);
+            doc.setFontSize(8);
+            doc.text(photo.label, 14 + index * 92, photoY + 61);
+          });
+          photoY += 76;
+        });
+      }
+
+      doc.save(`inventario_concluido_${scheduleDate.toISOString().split('T')[0]}.pdf`);
       toast.success("Relatório PDF gerado com sucesso!");
     } catch (error) {
       console.error("Erro ao gerar PDF:", error);
@@ -2035,7 +2294,15 @@ export default function AssetInventoryPage() {
       />
 
       {/* Diálogo para Realizar Inventário */}
-      <Dialog open={!!performingSchedule} onOpenChange={(open) => !open && setPerformingSchedule(null)}>
+      <Dialog
+        open={!!performingSchedule}
+        onOpenChange={open => {
+          if (!open) {
+            setIsGpsMapOpen(false);
+            setPerformingSchedule(null);
+          }
+        }}
+      >
         <DialogContent className="w-full h-full max-w-full max-h-full md:max-w-[95vw] md:max-h-[95vh] p-0 md:p-6 flex flex-col gap-0">
           <DialogHeader className="p-4 pb-2 md:p-0 bg-white border-b md:border-none">
             <DialogTitle className="flex items-center gap-2">
@@ -2112,6 +2379,22 @@ export default function AssetInventoryPage() {
                     Capturando localização GPS ({pendingLocationCaptures})...
                   </p>
                 )}
+                {pendingPhotoCaptures > 0 && (
+                  <p className="text-sm text-blue-700" role="status">
+                    Processando foto(s) ({pendingPhotoCaptures})...
+                  </p>
+                )}
+                {performingSchedule && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-blue-50 p-3">
+                    <p className="text-sm text-blue-900">
+                      Veja no mapa GPS os ativos selecionados, com as fotos nos marcadores.
+                    </p>
+                    <Button type="button" variant="outline" onClick={() => setIsGpsMapOpen(true)}>
+                      <MapPin className="mr-2 h-4 w-4" />
+                      Ver mapa da seleção
+                    </Button>
+                  </div>
+                )}
              </div>
 
              <div className="flex-1 overflow-auto bg-white md:border md:rounded-md md:mt-4">
@@ -2127,7 +2410,11 @@ export default function AssetInventoryPage() {
                <TableBody>
                  {filteredExecutionAssets.map(asset => {
                    const isVerified = executionData[asset.id]?.verified;
-                   const location = executionData[asset.id]?.location;
+                   const location = getAssetGpsLocation(asset);
+                   const latitude = Number(location?.latitude);
+                   const longitude = Number(location?.longitude);
+                   const hasGpsLocation = Number.isFinite(latitude) && Number.isFinite(longitude);
+                   const photo = executionData[asset.id]?.photo || asset.photo;
                    return (
                    <TableRow key={asset.id} className={isVerified ? "bg-green-50/50" : ""}>
                      <TableCell className="text-center p-2 align-middle">
@@ -2147,20 +2434,41 @@ export default function AssetInventoryPage() {
                        </div>
                      </TableCell>
                      <TableCell className="p-2 align-middle">
-                        <div className="flex flex-col">
-                            <span className="font-bold text-base">{asset.tagNumber}</span>
-                            <span className="text-sm text-muted-foreground line-clamp-2 leading-tight">{asset.name}</span>
-                            <span className="text-xs font-mono text-slate-400 mt-0.5">{asset.assetNumber}</span>
-                            {location && (
-                              <a
-                                href={getInventoryMapUrl(location)}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="text-xs text-blue-600 hover:underline"
-                              >
-                                GPS: {location.latitude.toFixed(6)}, {location.longitude.toFixed(6)}
-                              </a>
+                        <div className="flex items-start gap-3">
+                          <div className="flex min-w-0 flex-1 flex-col">
+                              <span className="font-bold text-base">{asset.tagNumber}</span>
+                              <span className="text-sm text-muted-foreground line-clamp-2 leading-tight">{asset.name}</span>
+                              <span className="text-xs font-mono text-slate-400 mt-0.5">{asset.assetNumber}</span>
+                              {hasGpsLocation && (
+                                <div className="mt-1 flex flex-col items-start gap-0.5 text-xs">
+                                  <span className="text-slate-600">
+                                    Localização GPS: {latitude.toFixed(6)}, {longitude.toFixed(6)}
+                                  </span>
+                                  <a
+                                    href={`https://www.google.com/maps?q=${latitude},${longitude}`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-blue-600 hover:underline"
+                                  >
+                                    Abrir no mapa
+                                  </a>
+                                  {location.accuracy != null && Number.isFinite(Number(location.accuracy)) && (
+                                    <span className="text-muted-foreground">
+                                      Precisão: ±{Math.round(Number(location.accuracy))} m
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                          </div>
+                          <div className="w-16 shrink-0">
+                            {photo ? (
+                              <img src={photo} alt={`Foto do ativo ${asset.name}`} className="h-16 w-16 rounded border object-cover" />
+                            ) : (
+                              <div className="flex h-16 w-16 items-center justify-center rounded border bg-slate-50 text-slate-400">
+                                <Camera className="h-6 w-6" />
+                              </div>
                             )}
+                          </div>
                         </div>
                      </TableCell>
                      <TableCell className="p-2 align-middle">
@@ -2223,12 +2531,177 @@ export default function AssetInventoryPage() {
                 <Button
                   className="flex-1 bg-green-600 hover:bg-green-700 h-12 text-base"
                   onClick={() => performingSchedule && handleCompleteInventory(performingSchedule.id)}
-                  disabled={pendingLocationCaptures > 0}
+                  disabled={pendingLocationCaptures > 0 || pendingPhotoCaptures > 0}
                 >
               <CheckCircle2 className="mr-2 h-4 w-4" />
               Finalizar
             </Button>
             </div>
+          </DialogFooter>
+          <Dialog open={isGpsMapOpen} onOpenChange={setIsGpsMapOpen}>
+            <DialogContent className="flex h-[90vh] w-[96vw] max-w-[1400px] flex-col gap-2 p-3">
+              <DialogHeader className="px-1">
+                <DialogTitle>Mapa GPS da seleção do inventário</DialogTitle>
+                <DialogDescription>
+                  Os ativos com GPS aparecem no mapa com suas fotos como marcadores.
+                </DialogDescription>
+              </DialogHeader>
+              {performingSchedule && (
+                <iframe
+                  title="Mapa GPS dos ativos selecionados"
+                  src={`/planta-baixa?inventorySchedule=${encodeURIComponent(performingSchedule.id)}&embed=inventory-map`}
+                  allow="geolocation"
+                  className="min-h-0 w-full flex-1 rounded-md border"
+                />
+              )}
+            </DialogContent>
+          </Dialog>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={!!inspectingAsset}
+        onOpenChange={isOpen => {
+          if (!isOpen) closeAssetInspection();
+        }}
+      >
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Conferir ativo</DialogTitle>
+            <DialogDescription>
+              Confira os dados, registre o estado físico e tire uma nova foto do ativo.
+            </DialogDescription>
+          </DialogHeader>
+          {inspectingAsset && (
+            <div className="space-y-5">
+              <div className="grid gap-3 rounded-md border bg-slate-50 p-4 sm:grid-cols-2">
+                <div>
+                  <Label className="text-muted-foreground">Nome do ativo</Label>
+                  <p className="font-medium">{inspectingAsset.name || "-"}</p>
+                </div>
+                <div>
+                  <Label className="text-muted-foreground">Plaqueta</Label>
+                  <p className="font-medium">{inspectingAsset.tagNumber || "-"}</p>
+                </div>
+                <div>
+                  <Label className="text-muted-foreground">Número do ativo</Label>
+                  <p className="font-medium">{inspectingAsset.assetNumber || "-"}</p>
+                </div>
+                <div>
+                  <Label className="text-muted-foreground">Classe</Label>
+                  <p className="font-medium">{inspectingAsset.assetClass || "-"}</p>
+                </div>
+                <div className="sm:col-span-2">
+                  <Label className="text-muted-foreground">Descrição</Label>
+                  <p className="font-medium">{inspectingAsset.description || "-"}</p>
+                </div>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                {[
+                  {
+                    key: "primary" as const,
+                    label: "Foto principal",
+                    currentPhoto: inspectionCurrentPhoto,
+                    newPhoto: inspectionPhoto,
+                  },
+                  {
+                    key: "secondary" as const,
+                    label: "Segunda foto",
+                    currentPhoto: inspectionCurrentPhoto2,
+                    newPhoto: inspectionPhoto2,
+                  },
+                ].map(photoSlot => (
+                  <div key={photoSlot.key} className="space-y-2 rounded-md border p-3">
+                    <Label>{`${photoSlot.label} atual`}</Label>
+                    {photoSlot.currentPhoto ? (
+                      <img
+                        src={photoSlot.currentPhoto}
+                        alt={`${photoSlot.label} atual do ativo ${inspectingAsset.name || ""}`}
+                        className="h-32 w-full rounded-md border bg-slate-50 object-contain"
+                      />
+                    ) : (
+                      <p className="flex h-32 items-center justify-center rounded-md border bg-slate-50 p-3 text-center text-sm text-muted-foreground">
+                        Nenhuma foto cadastrada.
+                      </p>
+                    )}
+                    <Label>{`${photoSlot.label} nova`}</Label>
+                    {photoSlot.newPhoto ? (
+                      <img
+                        src={photoSlot.newPhoto}
+                        alt={`${photoSlot.label} nova do ativo ${inspectingAsset.name || ""}`}
+                        className="h-32 w-full rounded-md border bg-slate-50 object-contain"
+                      />
+                    ) : (
+                      <p className="flex h-32 items-center justify-center rounded-md border bg-slate-50 p-3 text-center text-sm text-muted-foreground">
+                        Nenhuma foto nova selecionada.
+                      </p>
+                    )}
+                    <label
+                      htmlFor={`inspection-photo-${photoSlot.key}-${inspectingAsset.id}`}
+                      className="flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-md border px-4 py-2 text-sm font-medium hover:bg-slate-50"
+                    >
+                      <Camera className="h-4 w-4" />
+                      {photoSlot.newPhoto ? "Tirar outra foto" : "Tirar foto"}
+                      <input
+                        id={`inspection-photo-${photoSlot.key}-${inspectingAsset.id}`}
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        className="sr-only"
+                        onChange={event => void handleInventoryPhotoChange(photoSlot.key, event)}
+                      />
+                    </label>
+                  </div>
+                ))}
+              </div>
+
+              <div className="space-y-2">
+                <Label>Localização (Centro de Custo)</Label>
+                <Select value={inspectionCostCenter} onValueChange={setInspectionCostCenter}>
+                  <SelectTrigger>
+                    <SelectValue placeholder="Selecione o centro de custo/localização" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {inspectionCostCenter && !costCenters.some(center => center.code === inspectionCostCenter) && (
+                      <SelectItem value={inspectionCostCenter}>{inspectionCostCenter}</SelectItem>
+                    )}
+                    {costCenters.map((center: any) => (
+                      <SelectItem key={center.id} value={center.code}>
+                        {center.code} - {center.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-2">
+                <Label>Estado físico do ativo</Label>
+                <Select value={inspectionPhysicalStatus} onValueChange={setInspectionPhysicalStatus}>
+                  <SelectTrigger>
+                    <SelectValue placeholder="Selecione o estado físico" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {PHYSICAL_STATUS_OPTIONS.map(status => (
+                      <SelectItem key={status} value={status}>{status}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+          )}
+          <DialogFooter className="gap-2">
+            <Button type="button" variant="outline" onClick={closeAssetInspection}>
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              onClick={handleConfirmAssetInspection}
+              disabled={!inspectionPhysicalStatus || pendingPhotoCaptures > 0 || isSavingInspection}
+            >
+              {isSavingInspection && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              {isSavingInspection ? "Salvando fotos..." : "Confirmar conferência"}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -2283,6 +2756,7 @@ export default function AssetInventoryPage() {
                    </TableHead>
                    <TableHead className="text-base">Ativo</TableHead>
                    <TableHead className="text-center text-base">Verificado</TableHead>
+                   <TableHead className="text-base">Estado físico</TableHead>
                    <TableHead className="text-base">Centro de Custo (Atual)</TableHead>
                    <TableHead className="text-base">Centro de Custo (Novo)</TableHead>
                    <TableHead className="text-base">Observações</TableHead>
@@ -2324,6 +2798,7 @@ export default function AssetInventoryPage() {
                        <TableCell className="text-center">
                           {result.verified ? <CheckCircle2 className="w-5 h-5 text-green-600 mx-auto" /> : <XCircle className="w-5 h-5 text-red-600 mx-auto" />}
                        </TableCell>
+                       <TableCell className="text-sm">{result.physicalStatus || asset?.physicalStatus || "-"}</TableCell>
                        <TableCell className="text-base">{currentCC}</TableCell>
                        <TableCell>
                           {result.newCostCenter ? (

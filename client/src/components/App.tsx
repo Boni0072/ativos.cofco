@@ -23,6 +23,19 @@ function App() {
     return <div>Carregando...</div>;
   }
 
+  const isInventoryMapEmbed =
+    typeof window !== "undefined" &&
+    window.location.pathname === "/planta-baixa" &&
+    new URLSearchParams(window.location.search).get("embed") === "inventory-map";
+
+  if (isAuthenticated && isInventoryMapEmbed) {
+    return (
+      <CurrencyProvider>
+        <PlantaBaixaPage />
+      </CurrencyProvider>
+    );
+  }
+
   return (
     isAuthenticated ? (
       <CurrencyProvider>

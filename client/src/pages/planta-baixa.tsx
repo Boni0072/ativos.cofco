@@ -6,6 +6,7 @@ import {
   onSnapshot,
   addDoc,
   doc,
+  getDoc,
   deleteDoc,
   updateDoc,
   limit,
@@ -20,6 +21,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { LocateFixed, Loader2, MapPin, Route } from "lucide-react";
 import { toast } from "sonner";
 
 interface Asset {
@@ -52,6 +54,25 @@ interface GoogleMapArea {
 }
 
 type LocationFilter = "all" | "positioned" | "gps" | "unpositioned" | "without-inventory";
+
+type RouteComputeRequest = {
+  origin: google.maps.LatLngLiteral;
+  destination: google.maps.LatLngLiteral;
+  intermediates?: Array<{ location: google.maps.LatLngLiteral }>;
+  travelMode: "DRIVING";
+  optimizeWaypointOrder?: boolean;
+  fields: string[];
+};
+
+type RouteComputeLibrary = google.maps.RoutesLibrary & {
+  Route?: {
+    computeRoutes: (request: RouteComputeRequest) => Promise<{
+      routes?: Array<{
+        createPolylines: () => google.maps.Polyline[];
+      }>;
+    }>;
+  };
+};
 
 const isGoogleMapPoint = (
   value: unknown
@@ -123,6 +144,9 @@ export default function PlantaBaixaPage() {
   const { user: authUser } = useAuth();
   const canRemoveSavedArea =
     authUser?.role === "admin" || authUser?.role === "diretoria";
+  const pageParams = new URLSearchParams(window.location.search);
+  const inventoryScheduleId = pageParams.get("inventorySchedule");
+  const isEmbedMode = pageParams.get("embed") === "inventory-map";
   const imageRef = useRef<HTMLImageElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const planAreaRef = useRef<HTMLDivElement>(null);
@@ -131,6 +155,7 @@ export default function PlantaBaixaPage() {
   const selectionIsDraftRef = useRef(false);
 
   const [assets, setAssets] = useState<Asset[]>([]);
+  const [inventoryAssetIds, setInventoryAssetIds] = useState<Set<string> | null>(null);
   const [inventorySchedules, setInventorySchedules] = useState<any[]>([]);
   const [activeInventorySchedules, setActiveInventorySchedules] = useState<any[]>([]);
   const [activeInventorySchedulesLoaded, setActiveInventorySchedulesLoaded] = useState(false);
@@ -152,15 +177,26 @@ export default function PlantaBaixaPage() {
   const googleMapRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<any>(null);
   const gpsMarkersRef = useRef<any[]>([]);
+  const userLocationWatchIdRef = useRef<number | null>(null);
+  const userLocationMarkerRef = useRef<google.maps.Marker | null>(null);
+  const userLocationAccuracyCircleRef = useRef<google.maps.Circle | null>(null);
+  const routePolylinesRef = useRef<google.maps.Polyline[]>([]);
+  const hasCenteredOnUserLocationRef = useRef(false);
   const [googleMap, setGoogleMap] = useState<any>(null);
   const [googleMapError, setGoogleMapError] = useState<string | null>(null);
   const [isGoogleMapLoading, setIsGoogleMapLoading] = useState(false);
+  const [isTrackingUserLocation, setIsTrackingUserLocation] = useState(false);
+  const [currentUserLocation, setCurrentUserLocation] = useState<google.maps.LatLngLiteral | null>(null);
+  const [currentUserLocationAccuracy, setCurrentUserLocationAccuracy] = useState<number | null>(null);
+  const [isCreatingRoute, setIsCreatingRoute] = useState(false);
   const [isSavingArea, setIsSavingArea] = useState(false);
   const [isRemovingArea, setIsRemovingArea] = useState(false);
   const [isSelectedAreaVisible, setIsSelectedAreaVisible] = useState(false);
 
   // Modo do mapa: 'plant' (SVG/Imagem) ou 'google' (Google Maps)
-  const [mapMode, setMapMode] = useState<"plant" | "google">("plant");
+  const [mapMode, setMapMode] = useState<"plant" | "google">(
+    () => inventoryScheduleId ? "google" : "plant"
+  );
 
   // Bounds da área selecionada no Google Maps
   const [googleMapBounds, setGoogleMapBounds] =
@@ -289,6 +325,10 @@ export default function PlantaBaixaPage() {
     }),
     [assets, inventorySchedules]
   );
+  const matchesInventorySchedule = useCallback(
+    (asset: Asset) => !inventoryScheduleId || inventoryAssetIds?.has(asset.id) === true,
+    [inventoryScheduleId, inventoryAssetIds]
+  );
   const selectedGpsLocation = gpsAssets.find(item => item.asset.id === selectedId)?.location || null;
 
   const positioned = useMemo(
@@ -328,21 +368,21 @@ export default function PlantaBaixaPage() {
     return true;
   }, [locationFilter, positionedAssetIds, gpsAssetIds, inventoriedAssetIds]);
   const positionedForMap = useMemo(
-    () => positioned.filter(matchesLocationFilter),
-    [positioned, matchesLocationFilter]
+    () => positioned.filter(asset => matchesLocationFilter(asset) && matchesInventorySchedule(asset)),
+    [positioned, matchesLocationFilter, matchesInventorySchedule]
   );
   const gpsAssetsForMap = useMemo(
-    () => gpsAssets.filter(({ asset }) => matchesLocationFilter(asset)),
-    [gpsAssets, matchesLocationFilter]
+    () => gpsAssets.filter(({ asset }) => matchesLocationFilter(asset) && matchesInventorySchedule(asset)),
+    [gpsAssets, matchesLocationFilter, matchesInventorySchedule]
   );
   const filteredAssets = useMemo(
     () => assets.filter((asset) => {
       const name = String(asset.name || asset.nome || "");
-      return matchesLocationFilter(asset) && name
+      return matchesLocationFilter(asset) && matchesInventorySchedule(asset) && name
         .toLocaleLowerCase("pt-BR")
         .includes(search.trim().toLocaleLowerCase("pt-BR"));
     }),
-    [assets, matchesLocationFilter, search]
+    [assets, matchesLocationFilter, matchesInventorySchedule, search]
   );
 
   // Calcular tamanho da imagem para ocupar o máximo da tela
@@ -401,6 +441,40 @@ export default function PlantaBaixaPage() {
 
     return () => unsubscribe();
   }, []);
+
+  useEffect(() => {
+    if (!inventoryScheduleId) {
+      setInventoryAssetIds(null);
+      return;
+    }
+
+    let isActive = true;
+    setInventoryAssetIds(null);
+    const loadInventoryAssets = async () => {
+      try {
+        const scheduleSnapshot = await getDoc(doc(db, "inventory_schedules", inventoryScheduleId));
+        if (!scheduleSnapshot.exists()) {
+          throw new Error(`Inventário ${inventoryScheduleId} não encontrado.`);
+        }
+        const assetIds = scheduleSnapshot.data().assetIds;
+        if (!Array.isArray(assetIds)) {
+          throw new Error(`O inventário ${inventoryScheduleId} não contém uma seleção válida de ativos.`);
+        }
+        if (isActive) setInventoryAssetIds(new Set(assetIds.filter((assetId): assetId is string => typeof assetId === "string")));
+      } catch (error) {
+        console.error("Erro ao carregar ativos selecionados para o mapa:", error);
+        if (isActive) {
+          setInventoryAssetIds(new Set());
+          toast.error("Não foi possível carregar os ativos selecionados para o mapa.");
+        }
+      }
+    };
+
+    void loadInventoryAssets();
+    return () => {
+      isActive = false;
+    };
+  }, [inventoryScheduleId]);
 
   useEffect(() => {
     const schedulesQuery = query(
@@ -873,14 +947,13 @@ export default function PlantaBaixaPage() {
       }
 
       try {
-        let MapConstructor: typeof google.maps.Map | undefined;
-        if (mapsApi.importLibrary) {
+        let MapConstructor =
+          typeof mapsApi.Map === "function" ? mapsApi.Map : undefined;
+        if (!MapConstructor && mapsApi.importLibrary) {
           const mapsLibrary = await mapsApi.importLibrary("maps");
           if ("Map" in mapsLibrary && typeof mapsLibrary.Map === "function") {
             MapConstructor = mapsLibrary.Map;
           }
-        } else {
-          MapConstructor = mapsApi.Map;
         }
         if (cancelled) return;
         if (!MapConstructor) {
@@ -1175,10 +1248,24 @@ export default function PlantaBaixaPage() {
 
     gpsAssetsForMap.forEach(({ asset, location, latitude, longitude }) => {
       const position = { lat: latitude, lng: longitude };
+      const photo = inventoryScheduleId
+        ? typeof asset.photo === "string" && asset.photo
+          ? asset.photo
+          : typeof asset.photo2 === "string"
+            ? asset.photo2
+            : ""
+        : "";
       const marker = new window.google.maps.Marker({
         map: googleMap,
         position,
         title: getAssetName(asset),
+        ...(photo ? {
+          icon: {
+            url: photo,
+            scaledSize: new window.google.maps.Size(48, 48),
+            anchor: new window.google.maps.Point(24, 24),
+          },
+        } : {}),
       });
 
       marker.addListener("click", () => {
@@ -1203,7 +1290,22 @@ export default function PlantaBaixaPage() {
             ? lastInventoryDate.toLocaleDateString("pt-BR")
             : "Sem registro"
         }`;
-        content.append(title, identifiers, coordinates, gpsRecord, lastInventory);
+        const accuracy = document.createElement("p");
+        accuracy.textContent = location.accuracy != null
+          ? `Precisão: ±${Math.round(Number(location.accuracy))} m`
+          : "Precisão não disponível";
+        content.append(title, identifiers, coordinates, gpsRecord, accuracy, lastInventory);
+        if (photo) {
+          const image = document.createElement("img");
+          image.src = photo;
+          image.alt = `Foto de ${getAssetName(asset)}`;
+          image.style.width = "80px";
+          image.style.height = "80px";
+          image.style.objectFit = "cover";
+          image.style.borderRadius = "6px";
+          image.style.marginTop = "8px";
+          content.append(image);
+        }
         infoWindow.setContent(content);
         infoWindow.open({ map: googleMap, anchor: marker });
       });
@@ -1225,6 +1327,186 @@ export default function PlantaBaixaPage() {
       infoWindow.close();
     };
   }, [gpsAssetsForMap, googleMap, mapMode]);
+
+  useEffect(() => {
+    if (mapMode !== "google" || !googleMap || !currentUserLocation || !window.google?.maps) return;
+
+    const position = currentUserLocation;
+    if (!userLocationMarkerRef.current) {
+      userLocationMarkerRef.current = new window.google.maps.Marker({
+        map: googleMap,
+        position,
+        title: "Minha localização em tempo real",
+        zIndex: window.google.maps.Marker.MAX_ZINDEX + 1,
+        icon: {
+          path: window.google.maps.SymbolPath.CIRCLE,
+          scale: 9,
+          fillColor: "#2563eb",
+          fillOpacity: 1,
+          strokeColor: "#ffffff",
+          strokeWeight: 3,
+        },
+      });
+    } else {
+      userLocationMarkerRef.current.setMap(googleMap);
+      userLocationMarkerRef.current.setPosition(position);
+    }
+
+    if (currentUserLocationAccuracy !== null && Number.isFinite(currentUserLocationAccuracy)) {
+      if (!userLocationAccuracyCircleRef.current) {
+        userLocationAccuracyCircleRef.current = new window.google.maps.Circle({
+          map: googleMap,
+          center: position,
+          radius: currentUserLocationAccuracy,
+          fillColor: "#2563eb",
+          fillOpacity: 0.12,
+          strokeColor: "#2563eb",
+          strokeOpacity: 0.45,
+          strokeWeight: 1,
+          clickable: false,
+        });
+      } else {
+        userLocationAccuracyCircleRef.current.setMap(googleMap);
+        userLocationAccuracyCircleRef.current.setCenter(position);
+        userLocationAccuracyCircleRef.current.setRadius(currentUserLocationAccuracy);
+      }
+    }
+
+    if (!hasCenteredOnUserLocationRef.current) {
+      googleMap.panTo(position);
+      hasCenteredOnUserLocationRef.current = true;
+    }
+  }, [currentUserLocation, currentUserLocationAccuracy, googleMap, mapMode]);
+
+  const stopUserLocationTracking = () => {
+    if (userLocationWatchIdRef.current !== null && navigator.geolocation) {
+      navigator.geolocation.clearWatch(userLocationWatchIdRef.current);
+    }
+    userLocationWatchIdRef.current = null;
+    setIsTrackingUserLocation(false);
+  };
+
+  const handleToggleUserLocationTracking = () => {
+    if (userLocationWatchIdRef.current !== null) {
+      stopUserLocationTracking();
+      return;
+    }
+    if (!navigator.geolocation) {
+      toast.error("Este navegador não oferece suporte à localização GPS.");
+      return;
+    }
+
+    try {
+      userLocationWatchIdRef.current = navigator.geolocation.watchPosition(
+        ({ coords }) => {
+          setCurrentUserLocation({ lat: coords.latitude, lng: coords.longitude });
+          setCurrentUserLocationAccuracy(coords.accuracy);
+          setIsTrackingUserLocation(true);
+        },
+        error => {
+          console.error("Erro ao obter localização em tempo real:", error);
+          stopUserLocationTracking();
+          const message = error.code === 1
+            ? "Permita o acesso à localização para mostrar sua posição no mapa."
+            : error.code === 3
+              ? "A busca da localização demorou. Tente novamente."
+              : "Não foi possível obter sua localização GPS.";
+          toast.error(message);
+        },
+        { enableHighAccuracy: true, maximumAge: 1000, timeout: 20000 }
+      );
+      setIsTrackingUserLocation(true);
+    } catch (error) {
+      console.error("Erro ao iniciar o rastreamento da localização:", error);
+      stopUserLocationTracking();
+      toast.error("Não foi possível iniciar o rastreamento da localização.");
+    }
+  };
+
+  const handleCreateRoute = async () => {
+    if (!googleMap || !currentUserLocation || !window.google?.maps?.importLibrary) {
+      toast.error("Ative sua localização em tempo real antes de criar a rota.");
+      return;
+    }
+    if (gpsAssetsForMap.length === 0) {
+      toast.error("Nenhum ativo selecionado possui coordenadas GPS para a rota.");
+      return;
+    }
+    if (gpsAssetsForMap.length > 26) {
+      toast.error("A rota pode incluir no máximo 26 ativos com GPS.");
+      return;
+    }
+
+    setIsCreatingRoute(true);
+    try {
+      const routesLibrary = await window.google.maps.importLibrary("routes") as RouteComputeLibrary;
+      const routeApi = routesLibrary.Route;
+      if (!routeApi || typeof routeApi.computeRoutes !== "function") {
+        throw new Error("A API atual de rotas do Google Maps não está disponível.");
+      }
+
+      const lastAsset = gpsAssetsForMap[gpsAssetsForMap.length - 1];
+      const intermediates = gpsAssetsForMap.slice(0, -1).map(({ latitude, longitude }) => ({
+        location: { lat: latitude, lng: longitude },
+      }));
+      const shouldOptimizeWaypoints = intermediates.length > 1;
+      const result = await routeApi.computeRoutes({
+        origin: currentUserLocation,
+        destination: { lat: lastAsset.latitude, lng: lastAsset.longitude },
+        intermediates,
+        travelMode: "DRIVING",
+        ...(shouldOptimizeWaypoints ? { optimizeWaypointOrder: true } : {}),
+        fields: shouldOptimizeWaypoints
+          ? ["path", "optimizedIntermediateWaypointIndices"]
+          : ["path"],
+      });
+      const route = result.routes?.[0];
+      if (!route) {
+        throw new Error("O Google Maps não encontrou um percurso entre esses pontos.");
+      }
+
+      const polylines = route.createPolylines();
+      if (polylines.length === 0) {
+        throw new Error("O Google Maps retornou uma rota sem traçado para exibir.");
+      }
+
+      polylines.forEach(polyline => {
+        polyline.setOptions({
+          strokeColor: "#2563eb",
+          strokeOpacity: 0.85,
+          strokeWeight: 5,
+          zIndex: 1,
+        });
+        polyline.setMap(googleMap);
+      });
+      routePolylinesRef.current.forEach(polyline => polyline.setMap(null));
+      routePolylinesRef.current = polylines;
+
+      const routeBounds = new window.google.maps.LatLngBounds();
+      routeBounds.extend(currentUserLocation);
+      gpsAssetsForMap.forEach(({ latitude, longitude }) => {
+        routeBounds.extend({ lat: latitude, lng: longitude });
+      });
+      googleMap.fitBounds(routeBounds);
+      toast.success("Rota criada entre sua localização e os ativos selecionados.");
+    } catch (error) {
+      console.error("Erro ao criar rota para os ativos selecionados:", error);
+      toast.error(error instanceof Error
+        ? `Não foi possível criar a rota: ${error.message} Verifique se a Routes API está habilitada para a chave do Google Maps.`
+        : "Não foi possível criar a rota. Verifique se a Routes API está habilitada para a chave do Google Maps.");
+    } finally {
+      setIsCreatingRoute(false);
+    }
+  };
+
+  useEffect(() => () => {
+    if (userLocationWatchIdRef.current !== null && navigator.geolocation) {
+      navigator.geolocation.clearWatch(userLocationWatchIdRef.current);
+    }
+    userLocationMarkerRef.current?.setMap(null);
+    userLocationAccuracyCircleRef.current?.setMap(null);
+    routePolylinesRef.current.forEach(polyline => polyline.setMap(null));
+  }, []);
 
   // Aplicar bounds selecionados
   const handleApplyBounds = () => {
@@ -1481,9 +1763,10 @@ export default function PlantaBaixaPage() {
   ];
 
   return (
-    <div className="space-y-6 p-4 md:p-6">
+    <div className={isEmbedMode ? "h-full p-1" : "space-y-6 p-4 md:p-6"}>
 
       {/* Cabeçalho da página */}
+      {!isEmbedMode && (
       <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">
@@ -1569,32 +1852,34 @@ export default function PlantaBaixaPage() {
           </Button>
         </div>
       </div>
+      )}
 
-      {/* Indicadores */}
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
-        {locationFilterCards.map(({ filter, label, count, countClassName }) => (
-          <button
-            key={filter}
-            type="button"
-            aria-pressed={locationFilter === filter}
-            onClick={() => setLocationFilter(filter)}
-            className={`rounded-lg border p-3 text-left transition hover:border-slate-400 hover:shadow-sm ${
-              locationFilter === filter
-                ? "border-blue-500 bg-blue-50 ring-2 ring-blue-100"
-                : "bg-white"
-            }`}
-          >
-            <p className="text-xs text-slate-500">{label}</p>
-            <p className={`text-xl font-bold ${countClassName}`}>{count}</p>
-          </button>
-        ))}
-      </div>
+      {!inventoryScheduleId && (
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+          {locationFilterCards.map(({ filter, label, count, countClassName }) => (
+            <button
+              key={filter}
+              type="button"
+              aria-pressed={locationFilter === filter}
+              onClick={() => setLocationFilter(filter)}
+              className={`rounded-lg border p-3 text-left transition hover:border-slate-400 hover:shadow-sm ${
+                locationFilter === filter
+                  ? "border-blue-500 bg-blue-50 ring-2 ring-blue-100"
+                  : "bg-white"
+              }`}
+            >
+              <p className="text-xs text-slate-500">{label}</p>
+              <p className={`text-xl font-bold ${countClassName}`}>{count}</p>
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Conteúdo principal */}
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
+      <div className={isEmbedMode ? "grid grid-cols-1" : "grid grid-cols-1 gap-6 xl:grid-cols-3"}>
 
         {/* Seção do mapa */}
-        <div className="space-y-4 xl:col-span-2">
+        <div className={isEmbedMode ? "space-y-2" : "space-y-4 xl:col-span-2"}>
 
           <div className="relative overflow-hidden rounded-xl border bg-white shadow-sm">
 
@@ -1602,7 +1887,7 @@ export default function PlantaBaixaPage() {
             <div className="flex items-center justify-between gap-3 border-b bg-slate-50 px-4 py-3">
               <div>
                 <p className="text-sm font-semibold text-slate-700">
-                  Mapa de localização dos ativos
+                  {inventoryScheduleId ? "Mapa GPS da seleção do inventário" : "Mapa de localização dos ativos"}
                 </p>
 
                 <p className="text-xs text-slate-500">
@@ -1611,12 +1896,50 @@ export default function PlantaBaixaPage() {
                       ? "Arraste os vértices para ajustar o contorno da área"
                       : isSelectingRange
                         ? "Clique nos vértices do contorno da área"
-                        : `${gpsAssetsForMap.length} ativos com GPS neste filtro. Clique nos marcadores para ver os detalhes.`
-                    : "Selecione um ativo e clique na planta para marcar sua posição."
+                        : inventoryScheduleId
+                          ? inventoryAssetIds === null
+                            ? "Carregando ativos selecionados..."
+                            : `${gpsAssetsForMap.length} de ${inventoryAssetIds.size} ativos selecionados com GPS. Os marcadores exibem as fotos.`
+                          : `${gpsAssetsForMap.length} ativos com GPS neste filtro. Clique nos marcadores para ver os detalhes.`
+                    : inventoryScheduleId
+                      ? "Use o modo Mapa GPS para ver as localizações da seleção."
+                      : "Selecione um ativo e clique na planta para marcar sua posição."
                 }
                 </p>
+                {isEmbedMode && currentUserLocation && (
+                  <p className="mt-1 text-xs text-blue-700">
+                    Minha localização: {currentUserLocation.lat.toFixed(6)}, {currentUserLocation.lng.toFixed(6)}
+                    {currentUserLocationAccuracy !== null && ` (±${Math.round(currentUserLocationAccuracy)} m)`}
+                    {isTrackingUserLocation ? " · Atualizando em tempo real" : ""}
+                  </p>
+                )}
               </div>
 
+              {isEmbedMode ? (
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handleToggleUserLocationTracking}
+                    disabled={!googleMap}
+                  >
+                    <LocateFixed className="mr-2 h-4 w-4" />
+                    {isTrackingUserLocation ? "Parar rastreamento" : "Minha localização"}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={handleCreateRoute}
+                    disabled={!googleMap || !currentUserLocation || gpsAssetsForMap.length === 0 || isCreatingRoute}
+                  >
+                    {isCreatingRoute
+                      ? <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                      : <Route className="mr-2 h-4 w-4" />}
+                    {isCreatingRoute ? "Gerando rota..." : "Criar rota"}
+                  </Button>
+                </div>
+              ) : (
               <div className="flex flex-wrap items-center justify-end gap-2">
                 {mapMode === "google" ? (
                   <>
@@ -1693,6 +2016,7 @@ export default function PlantaBaixaPage() {
                   </Button>
                 )}
               </div>
+              )}
             </div>
 
             {/* Área exclusiva da planta */}
@@ -1723,7 +2047,7 @@ export default function PlantaBaixaPage() {
                   {/* Google Maps container */}
                   <div
                     ref={googleMapRef}
-                    className="relative h-[500px] w-full"
+                    className={isEmbedMode ? "relative h-[70vh] min-h-[360px] w-full" : "relative h-[500px] w-full"}
                   />
                   {isGoogleMapLoading && !googleMap && !googleMapError && (
                     <div className="absolute inset-0 z-20 flex items-center justify-center bg-slate-100/90 text-sm text-slate-600" role="status">
@@ -1916,13 +2240,13 @@ export default function PlantaBaixaPage() {
         </div>
 
         {/* Lista e formulário */}
-        {!isFullscreen && (
+        {!isFullscreen && !isEmbedMode && (
           <div className="space-y-4">
 
             {/* Lista de ativos */}
             <div className="rounded-xl border bg-white p-4 shadow-sm">
               <h2 className="mb-3 font-semibold text-slate-800">
-                Ativos cadastrados
+                {inventoryScheduleId ? "Ativos selecionados para o inventário" : "Ativos cadastrados"}
               </h2>
 
               <Input

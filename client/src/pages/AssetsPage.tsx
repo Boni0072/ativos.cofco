@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import { db } from "@/lib/firebase";
-import { collection, onSnapshot, addDoc, updateDoc, deleteDoc, doc, query, orderBy, limit } from "firebase/firestore";
+import { collection, onSnapshot, addDoc, updateDoc, deleteDoc, doc, query, orderBy, limit, getDoc, getDocs, where } from "firebase/firestore";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -18,6 +18,22 @@ import AssetCalculations from "./AssetCalculations";
 import * as XLSX from "xlsx";
 import { useLocation, Link } from "wouter";
 import { useCurrency } from "@/contexts/CurrencyContext";
+import { convertImageToBase64 } from "@/lib/image";
+
+interface AssetPhotoEvidence {
+  id: string;
+  scheduleId: string;
+  capturedAt?: string;
+  scheduleDate?: any;
+  physicalStatus?: string;
+  location?: {
+    latitude?: number;
+    longitude?: number;
+    accuracy?: number;
+  } | null;
+  photo?: string;
+  photo2?: string;
+}
 
 export default function AssetsPage() {
   const { formatCurrency } = useCurrency();
@@ -56,6 +72,10 @@ export default function AssetsPage() {
   const [assetClasses, setAssetClasses] = useState<any[]>([]);
   const [costCenters, setCostCenters] = useState<any[]>([]);
   const [inventorySchedules, setInventorySchedules] = useState<any[]>([]);
+  const [photoEvidence, setPhotoEvidence] = useState<AssetPhotoEvidence[]>([]);
+  const [isLoadingPhotoEvidence, setIsLoadingPhotoEvidence] = useState(false);
+  const [photoEvidenceError, setPhotoEvidenceError] = useState("");
+  const [selectedEvidencePhoto, setSelectedEvidencePhoto] = useState<{ src: string; title: string } | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
@@ -99,6 +119,86 @@ export default function AssetsPage() {
     return () => unsubscribe();
   }, []);
 
+  useEffect(() => {
+    const assetId = viewingAsset?.id;
+    if (!viewOpen || !assetId) {
+      setPhotoEvidence([]);
+      setPhotoEvidenceError("");
+      setIsLoadingPhotoEvidence(false);
+      return;
+    }
+
+    let isActive = true;
+    setPhotoEvidence([]);
+    setPhotoEvidenceError("");
+    setIsLoadingPhotoEvidence(true);
+
+    const loadPhotoEvidence = async () => {
+      try {
+        const scheduleSnapshot = await getDocs(query(
+          collection(db, "inventory_schedules"),
+          where("assetIds", "array-contains", assetId)
+        ));
+        const photoReferences = scheduleSnapshot.docs.flatMap(scheduleDoc => {
+          const scheduleData = scheduleDoc.data();
+          const result = scheduleData.results?.find((item: any) => item.assetId === assetId);
+          const historyIds = Array.isArray(result?.photoHistoryIds) ? result.photoHistoryIds : [];
+          const location = result?.location || result?.gpsLocation ||
+            (result?.latitude !== undefined && result?.longitude !== undefined ? result : null);
+          return historyIds.map((historyId: string) => ({
+            scheduleId: scheduleDoc.id,
+            scheduleDate: scheduleData.date,
+            physicalStatus: result.physicalStatus,
+            location,
+            historyId,
+          }));
+        });
+
+        const records = await Promise.all(photoReferences.map(async reference => {
+          const evidenceDoc = await getDoc(doc(
+            db,
+            "inventory_schedules",
+            reference.scheduleId,
+            "photo_history",
+            reference.historyId
+          ));
+          return evidenceDoc.exists()
+            ? {
+                id: evidenceDoc.id,
+                scheduleId: reference.scheduleId,
+                scheduleDate: reference.scheduleDate,
+                physicalStatus: reference.physicalStatus,
+                location: reference.location,
+                ...evidenceDoc.data(),
+              } as AssetPhotoEvidence
+            : null;
+        }));
+
+        const getCaptureTime = (evidence: AssetPhotoEvidence) => {
+          const value = evidence.capturedAt || evidence.scheduleDate;
+          if (!value) return 0;
+          const date = typeof value.toDate === "function" ? value.toDate() : new Date(value);
+          return Number.isFinite(date.getTime()) ? date.getTime() : 0;
+        };
+
+        if (isActive) {
+          setPhotoEvidence(records.filter((record): record is AssetPhotoEvidence => !!record)
+            .sort((a, b) => getCaptureTime(a) - getCaptureTime(b)));
+        }
+      } catch (error) {
+        console.error("Erro ao carregar histórico de fotos do ativo:", error);
+        if (isActive) setPhotoEvidenceError("Não foi possível carregar as evidências fotográficas.");
+      } finally {
+        if (isActive) setIsLoadingPhotoEvidence(false);
+      }
+    };
+
+    void loadPhotoEvidence();
+    return () => {
+      isActive = false;
+    };
+  }, [viewOpen, viewingAsset?.id]);
+
   // Sync viewingAsset with real-time assets data to reflect depreciation updates
   useEffect(() => {
     if (viewOpen && viewingAsset) {
@@ -111,6 +211,7 @@ export default function AssetsPage() {
 
   const [open, setOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [assetPhoto, setAssetPhoto] = useState("");
   const [formData, setFormData] = useState({
     projectId: "",
     assetNumber: "",
@@ -141,6 +242,7 @@ export default function AssetsPage() {
 
   const [expandedSections, setExpandedSections] = useState({
     details: true,
+    photoEvidence: true,
     composition: true,
   });
 
@@ -234,8 +336,29 @@ export default function AssetsPage() {
       resultAccountCode: asset.resultAccountCode || "",
       costCenter: (typeof asset.costCenter === 'object' ? asset.costCenter?.code : asset.costCenter) || "",
     });
+    setAssetPhoto(asset.photo || "");
     setEditingId(asset.id);
     setOpen(true);
+  };
+
+  const handlePhotoChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      toast.error("Selecione um arquivo de imagem válido.");
+      return;
+    }
+    if (file.size > 15 * 1024 * 1024) {
+      toast.error("A imagem deve ter no máximo 15 MB.");
+      return;
+    }
+
+    try {
+      setAssetPhoto(await convertImageToBase64(file));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Erro ao processar a imagem.");
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -259,6 +382,7 @@ export default function AssetsPage() {
       amortizationAccountCode: formData.amortizationAccountCode || "",
       resultAccountCode: formData.resultAccountCode || "",
       costCenter: formData.costCenter || "",
+      photo: assetPhoto,
     };
 
     try {
@@ -273,6 +397,7 @@ export default function AssetsPage() {
         toast.success("Ativo criado com sucesso!");
       }
       setFormData({ projectId: "", assetNumber: "", name: "", description: "", tagNumber: "", value: "", quantity: "1", startDate: new Date().toISOString().split("T")[0], notes: "", accountingAccount: "", assetClass: "", usefulLife: "", corporateUsefulLife: "", depreciationAccountCode: "", amortizationAccountCode: "", resultAccountCode: "", costCenter: "" });
+      setAssetPhoto("");
       setEditingId(null);
       setOpen(false);
       setViewItemsExpense(null);
@@ -858,7 +983,13 @@ export default function AssetsPage() {
         </Dialog>
 
         {/* Diálogo de Visualização de Detalhes */}
-        <Dialog open={viewOpen} onOpenChange={setViewOpen}>
+        <Dialog
+          open={viewOpen}
+          onOpenChange={isOpen => {
+            setViewOpen(isOpen);
+            if (!isOpen) setSelectedEvidencePhoto(null);
+          }}
+        >
           <DialogContent className="w-[98vw] max-w-[98vw] h-[98vh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle>Detalhes do Ativo</DialogTitle>
@@ -887,6 +1018,32 @@ export default function AssetsPage() {
                     const corporate = viewingAssetDepreciation.corporate;
                     return (
                   <div className="p-6 grid grid-cols-9 gap-6">
+                <div className="col-span-9 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div className="space-y-2">
+                    <label className="text-sm font-medium text-muted-foreground uppercase tracking-wider">Foto principal do Ativo</label>
+                    {viewingAsset.photo ? (
+                      <img
+                        src={viewingAsset.photo}
+                        alt={`Foto do ativo ${viewingAsset.name || ""}`}
+                        className="h-64 w-full rounded-md border object-contain"
+                      />
+                    ) : (
+                      <p className="flex h-64 items-center justify-center rounded-md border text-sm text-muted-foreground">Nenhuma foto cadastrada.</p>
+                    )}
+                  </div>
+                  <div className="space-y-2">
+                    <label className="text-sm font-medium text-muted-foreground uppercase tracking-wider">Segunda Foto do Ativo</label>
+                    {viewingAsset.photo2 ? (
+                      <img
+                        src={viewingAsset.photo2}
+                        alt={`Segunda foto do ativo ${viewingAsset.name || ""}`}
+                        className="h-64 w-full rounded-md border object-contain"
+                      />
+                    ) : (
+                      <p className="flex h-64 items-center justify-center rounded-md border text-sm text-muted-foreground">Nenhuma segunda foto cadastrada.</p>
+                    )}
+                  </div>
+                </div>
                 <div className="col-span-1 space-y-1">
                   <label className="text-sm font-medium text-muted-foreground uppercase tracking-wider">Número do Ativo</label>
                   <p className="text-base font-medium">{viewingAsset.assetNumber || "-"}</p>
@@ -1048,6 +1205,141 @@ export default function AssetsPage() {
                     );
                   })()
                   )}
+                </div>
+                <div className="bg-slate-50 rounded-lg border">
+                  <div
+                    className={`bg-slate-200 px-6 py-3 rounded-t-lg flex justify-between items-center cursor-pointer ${expandedSections.photoEvidence ? "border-b" : ""}`}
+                    onClick={() => toggleSection("photoEvidence")}
+                  >
+                    <h3 className="text-xl font-semibold">Evidências Fotográficas</h3>
+                    {expandedSections.photoEvidence ? <ChevronUp size={20} /> : <ChevronDown size={20} />}
+                  </div>
+                  {expandedSections.photoEvidence && (
+                    <div className="p-6 space-y-4">
+                      {isLoadingPhotoEvidence ? (
+                        <div className="flex items-center justify-center gap-2 py-8 text-muted-foreground">
+                          <Loader2 className="h-5 w-5 animate-spin" />
+                          <span>Carregando histórico de fotos...</span>
+                        </div>
+                      ) : photoEvidenceError ? (
+                        <p className="py-6 text-center text-sm text-red-600">{photoEvidenceError}</p>
+                      ) : photoEvidence.length === 0 ? (
+                        <p className="py-6 text-center text-sm text-muted-foreground">
+                          Ainda não há evidências fotográficas de inventário para este ativo.
+                        </p>
+                      ) : (
+                        photoEvidence.map((evidence, index) => {
+                          const capturedAt = getLocalDateFromISO(evidence.capturedAt || evidence.scheduleDate);
+                          const photo = evidence.photo;
+                          const photo2 = evidence.photo2;
+                          const latitude = Number(evidence.location?.latitude);
+                          const longitude = Number(evidence.location?.longitude);
+                          const accuracy = Number(evidence.location?.accuracy);
+                          const hasGpsCoordinates = Number.isFinite(latitude) && Number.isFinite(longitude);
+                          const hasGpsAccuracy = evidence.location?.accuracy !== undefined &&
+                            evidence.location.accuracy !== null && Number.isFinite(accuracy);
+                          return (
+                            <article key={evidence.id} className="rounded-lg border bg-white p-4 space-y-3">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                  <h4 className="font-semibold">Registro {index + 1}</h4>
+                                  <p className="text-sm text-muted-foreground">
+                                    Capturada em: {capturedAt ? capturedAt.toLocaleString("pt-BR") : "Data não disponível"}
+                                  </p>
+                                </div>
+                                {evidence.physicalStatus && (
+                                  <span className="text-sm text-muted-foreground">
+                                    Estado físico: {evidence.physicalStatus}
+                                  </span>
+                                )}
+                              </div>
+                              {hasGpsCoordinates && (
+                                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+                                  <span>
+                                    Localização GPS: {latitude.toFixed(6)}, {longitude.toFixed(6)}
+                                  </span>
+                                  <a
+                                    href={`https://www.google.com/maps?q=${latitude},${longitude}`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-blue-600 hover:underline"
+                                  >
+                                    Abrir no mapa
+                                  </a>
+                                  {hasGpsAccuracy && (
+                                    <span className="text-muted-foreground">
+                                      Precisão: ±{Math.round(accuracy)} m
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                              <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4">
+                                {photo && (
+                                  <figure className="space-y-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => setSelectedEvidencePhoto({
+                                        src: photo,
+                                        title: `Foto principal — Registro ${index + 1}`,
+                                      })}
+                                      className="block w-full overflow-hidden rounded-md border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                      aria-label={`Ampliar foto principal do registro ${index + 1}`}
+                                    >
+                                      <img
+                                        src={photo}
+                                        alt={`Miniatura da evidência fotográfica ${index + 1} do ativo`}
+                                        className="h-28 w-full object-cover transition-transform hover:scale-105"
+                                      />
+                                    </button>
+                                    <figcaption className="text-sm font-medium">Foto principal</figcaption>
+                                  </figure>
+                                )}
+                                {photo2 && (
+                                  <figure className="space-y-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => setSelectedEvidencePhoto({
+                                        src: photo2,
+                                        title: `Segunda foto — Registro ${index + 1}`,
+                                      })}
+                                      className="block w-full overflow-hidden rounded-md border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                      aria-label={`Ampliar segunda foto do registro ${index + 1}`}
+                                    >
+                                      <img
+                                        src={photo2}
+                                        alt={`Miniatura da segunda evidência fotográfica ${index + 1} do ativo`}
+                                        className="h-28 w-full object-cover transition-transform hover:scale-105"
+                                      />
+                                    </button>
+                                    <figcaption className="text-sm font-medium">Segunda foto</figcaption>
+                                  </figure>
+                                )}
+                              </div>
+                            </article>
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
+                  <Dialog
+                    open={!!selectedEvidencePhoto}
+                    onOpenChange={isOpen => {
+                      if (!isOpen) setSelectedEvidencePhoto(null);
+                    }}
+                  >
+                    <DialogContent className="max-w-5xl">
+                      <DialogHeader>
+                        <DialogTitle>{selectedEvidencePhoto?.title || "Foto do inventário"}</DialogTitle>
+                      </DialogHeader>
+                      {selectedEvidencePhoto && (
+                        <img
+                          src={selectedEvidencePhoto.src}
+                          alt={selectedEvidencePhoto.title}
+                          className="max-h-[80vh] w-full rounded-md object-contain"
+                        />
+                      )}
+                    </DialogContent>
+                  </Dialog>
                 </div>
                 <div className="bg-slate-50 rounded-lg border">
                   <div 
@@ -1225,6 +1517,7 @@ export default function AssetsPage() {
           setOpen(isOpen);
           if (!isOpen) {
             setFormData({ projectId: selectedProjectId || "", assetNumber: "", name: "", description: "", tagNumber: "", value: "", quantity: "1", startDate: new Date().toISOString().split("T")[0], notes: "", accountingAccount: "", assetClass: "", usefulLife: "", corporateUsefulLife: "", depreciationAccountCode: "", amortizationAccountCode: "", resultAccountCode: "", costCenter: "" });
+            setAssetPhoto("");
             setEditingId(null);
           }
         }}>
@@ -1290,6 +1583,28 @@ export default function AssetsPage() {
                   onChange={(e) => setFormData({ ...formData, description: e.target.value })}
                   placeholder="Descrição do ativo..."
                 />
+              </div>
+              <div className="space-y-2">
+                <label htmlFor="asset-photo" className="text-sm font-medium">Foto do Ativo</label>
+                <Input
+                  id="asset-photo"
+                  type="file"
+                  accept="image/*"
+                  onChange={handlePhotoChange}
+                />
+                {assetPhoto && (
+                  <div className="flex items-start gap-3">
+                    <img
+                      src={assetPhoto}
+                      alt="Pré-visualização da foto do ativo"
+                      className="max-h-40 max-w-full rounded-md border object-contain"
+                    />
+                    <Button type="button" variant="outline" onClick={() => setAssetPhoto("")}>
+                      Remover foto
+                    </Button>
+                  </div>
+                )}
+                <p className="text-xs text-muted-foreground">A imagem será compactada e salva no Firestore em Base64. Tamanho máximo do arquivo: 15 MB.</p>
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div>
